@@ -18,6 +18,15 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
+# The demos are recorded on Linux (.github/workflows/demos.yml). On Windows the
+# CLI story reads its commands' output in the console's code page, and the TUI
+# story does not film the same twice.
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the demos are recorded on Linux"
+)
+
 DEMOS = Path(__file__).resolve().parents[3] / "docs" / "scripts" / "demos"
 
 

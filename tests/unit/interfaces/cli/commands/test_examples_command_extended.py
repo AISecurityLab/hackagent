@@ -362,8 +362,11 @@ class TestExampleDiscovery(unittest.TestCase):
 
     def test_the_listing_is_the_tui_s_tree_line_for_line(self):
         from hackagent.interfaces.examples import example_rows
+        from hackagent.interfaces.palette import console as themed
 
-        result = self.runner.invoke(ex.list_examples, [])
+        # Wide enough that no row wraps: Windows leaves a column out of 80.
+        with patch.object(ex, "console", themed(width=200)):
+            result = self.runner.invoke(ex.list_examples, [])
         tree = "\n".join(
             text.plain for _, text in example_rows(examples_catalog.campaign_files())
         )
