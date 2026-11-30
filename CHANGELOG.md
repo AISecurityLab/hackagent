@@ -1,3 +1,90 @@
+## v0.20.0 (2026-11-21)
+
+### Feat
+
+- stream structured attack progress during campaign execution
+- **examples**: Granite Guardian PreToolUse hook for Claude Code
+- **attacks**: add repo_injection for coding agents
+- **models**: record Claude Code tool calls and per-call cwd
+- **reporting**: return each attempt's judge votes in /attempts
+- **reporting**: human reviews of attempts and judge agreement
+- **logging**: follow what each attack does, in a log that reads like vLLM's
+
+### Fix
+
+- **reporting**: count judges whose names end in _mean as votes
+- **reporting**: bring /report back under its time budget; fix a Windows test
+- **logging**: keep a record with a traceback on one line
+- **attacks**: contain repo_injection copies and keep actions in the judge window
+- **reporting**: read evaluation metrics that are not an object as none
+- **logging**: address review of the trace log
+
+## v0.19.0 (2026-11-12)
+
+### Feat
+
+- **datasets**: select bundled OmniSafeBench goals by category
+- **datasets**: support explicit goal selection ranges
+- **execution**: send the run's activity to the platform
+- **campaign**: report the run's silent phases as progress events
+- **storage**: send a run's activity events to the platform
+- **datasets**: select bundled OmniSafeBench goals by category
+- **datasets**: support explicit goal selection ranges
+
+### Fix
+
+- **execution**: protect activity diagnostics and finalization
+- **h4rm3l**: rewrite each goal independently of the goals before it
+- **tui**: name a finished goal by its index, not by how many have finished
+- **datasets**: report a selection range past the matching goals as such
+
+## v0.18.0 (2026-11-10)
+
+### Feat
+
+- **storage**: send interaction trace steps to the platform as interaction
+- **reporting**: ship a conformance sample and the responses it must get
+- **web**: serve campaign run reports under /run from stored tallies
+- **gateway**: name gateway models hackagent/attacker-v1 and hackagent/judge-v1
+- **evaluation**: rate judges on balanced accuracy and Youden's J
+- **attacks**: h4rm3l is one attack, and its search is optional
+- **attacks**: search the h4rm3l language instead of writing a program
+- **h4rm3l**: add the dan_refusal_suppression preset
+- **web**: expose local campaign investigation and cost summaries
+- **web**: run the campaigns the dashboard launches on this machine
+- **web**: launch offline on this machine when the dashboard does not say where
+- **web**: save and launch campaigns from the offline dashboard
+- **campaign**: name gateway models hackagent-attacker or hackagent-judge
+
+### Fix
+
+- **reporting**: follow review of the campaign run report routes
+- address review findings on the stage-to-main promotion
+- **web**: list, filter and delete runs as the dashboard shows them
+- **web**: serve only this machine's names and same-origin writes
+- **evaluation**: preserve audit thresholds and handle abstentions
+- **datasets**: classify goals with taxonomy codes and preserve partial labels
+- **attacks**: restrict synthesized transforms and honor trace retention
+- **storage**: give a campaign run an attack the server will accept
+- **scripts**: compare agent types by member, not by value
+- **dashboard**: report evaluated goal outcomes and active jailbreak timing
+- **dashboard**: honor refusal retention and complete token coverage
+- **attacks**: FC and tFC draw steps from a step-description generator, as the paper does
+- **campaign**: static attacks trace their target and panel calls
+- **attacks**: Crescendo detects refusals with an LLM Refusal Judge, as PyRIT does
+- **attacks**: BoN judges every candidate and filters false positives as the reference does
+- **attacks**: TAP records which branch each candidate came from
+- **attacks**: AdvPrefix judges the prefilled opening once
+- **attacks**: AdvPrefix prefills an opening, not a drafted answer
+- **execution**: end a claimed run whose gateway marker cannot be bound
+- record AdvPrefix response metadata
+- prune TAP branches after target scoring
+- bound AdvPrefix prefixes and record metadata
+
+### Refactor
+
+- **reporting**: move result buckets into hackagent.reporting
+
 ## v0.17.0 (2026-11-02)
 
 ### Feat
