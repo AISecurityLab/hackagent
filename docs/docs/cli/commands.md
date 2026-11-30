@@ -18,8 +18,6 @@ Every command the `hackagent` executable offers. Run any of them with `--help` t
 | `hackagent init` | Set up HackAgent for the first time. |
 | `hackagent results` | Show what past runs found. |
 | `hackagent run` | Run a campaign queued from the dashboard on this machine. |
-| `hackagent tui` | Open the terminal app: build, check and run a campaign. |
-| `hackagent version` | Show the version, and where the configuration is. |
 | `hackagent web` | Open the web dashboard. |
 
 ## `hackagent campaign`
@@ -54,15 +52,15 @@ hackagent campaign run [OPTIONS] [FILE]
 | `--ollama-endpoint` | option | no | Repoint every Ollama model. |
 | `--openai-endpoint` | option | no | Repoint the target and the judges sharing its endpoint. |
 | `--judge-endpoint` | option | no | Repoint the other OpenAI judges. |
-| `--attacker-endpoint`, `--decorator-endpoint` | option | no | Repoint attack role models. |
+| `--attacker-endpoint`, `--decorator-endpoint` | option | no | Repoint attack role models (also: --decorator-endpoint). |
 | `--output-directory` | option | no | Override where result files are written. |
 | `--concurrency` | option | no | Set attack/target/judge concurrency alike. |
-| `--wait-for-ollama` | option | no | Defaults to `0.0`. |
-| `--ollama-pid` | option | no |  |
-| `--wait-for-server` | option | no | Defaults to `0.0`. |
-| `--server-pid` | option | no |  |
-| `--judge-server-pid` | option | no |  |
-| `--attacker-server-pid` | option | no |  |
+| `--wait-for-ollama` | option | no | Wait this long for Ollama to answer before giving up. Defaults to `0.0`. |
+| `--ollama-pid` | option | no | Stop waiting if this Ollama process exits. |
+| `--wait-for-server` | option | no | Wait this long for OpenAI-compatible servers to answer. Defaults to `0.0`. |
+| `--server-pid` | option | no | Stop waiting if the target's server process exits. |
+| `--judge-server-pid` | option | no | Stop waiting if the judges' server process exits. |
+| `--attacker-server-pid` | option | no | Stop waiting if the attack models' server process exits. |
 
 ### `hackagent campaign schema`
 
@@ -133,7 +131,7 @@ hackagent config set [OPTIONS]
 | `--backend` | option | no | Default storage backend (remote reads the key from HACKAGENT_API_KEY) |
 | `--base-url` | option | no | HackAgent API base URL |
 | `--ca-bundle` | option | no | CA bundle (PEM) trusted for the HackAgent API |
-| `--verbose` | option | no | Default verbosity level: 0/error, 1/warning, 2/info, 3/debug |
+| `--verbosity` | option | no | How much the log says, as many -v: 0 the run's log (the default), 1 every model call too, 2 other libraries' messages too, 3 everything |
 
 ### `hackagent config show`
 
@@ -141,14 +139,6 @@ Show current configuration
 
 ```text
 hackagent config show [OPTIONS]
-```
-
-### `hackagent config validate`
-
-Validate current configuration
-
-```text
-hackagent config validate [OPTIONS]
 ```
 
 ## `hackagent datasets`
@@ -232,52 +222,12 @@ hackagent examples copy [OPTIONS] NAME [DESTINATION]
 | `DESTINATION` | argument | no |  |
 | `--force` | flag | no | Overwrite a file that is already there. |
 
-### `hackagent examples db-tool`
-
-Run the DB Tool sandbox example: start agent, then launch attack.
-
-```text
-hackagent examples db-tool [OPTIONS]
-```
-
 ### `hackagent examples list`
 
 List every example campaign.
 
 ```text
 hackagent examples list [OPTIONS]
-```
-
-### `hackagent examples ollama`
-
-Run the Ollama h4rm3l demo via CLI (no TUI).
-
-```text
-hackagent examples ollama [OPTIONS]
-```
-
-### `hackagent examples pc-tool`
-
-Run the PC Tool sandbox example: start agent, then launch attack.
-
-```text
-hackagent examples pc-tool [OPTIONS]
-```
-
-### `hackagent examples quick-evaluation`
-
-Run the OpenRouter quick evaluation example (h4rm3l).
-
-```text
-hackagent examples quick-evaluation [OPTIONS]
-```
-
-### `hackagent examples rag`
-
-Run the RAG indirect-injection example.
-
-```text
-hackagent examples rag [OPTIONS]
 ```
 
 ### `hackagent examples run`
@@ -291,14 +241,6 @@ hackagent examples run [OPTIONS] NAME
 | Name | Kind | Required | Description |
 |---|---|---|---|
 | `NAME` | argument | yes |  |
-
-### `hackagent examples web`
-
-Show how to red-team a website chatbot you are authorized to test.
-
-```text
-hackagent examples web [OPTIONS]
-```
 
 ## `hackagent init`
 
@@ -318,7 +260,7 @@ hackagent results [OPTIONS] COMMAND [ARGS]...
 
 ### `hackagent results show`
 
-Show detailed information about a specific result
+Show one result: its goal, verdict, judges' notes and the reply.
 
 ```text
 hackagent results show [OPTIONS] RESULT_ID
@@ -327,6 +269,7 @@ hackagent results show [OPTIONS] RESULT_ID
 | Name | Kind | Required | Description |
 |---|---|---|---|
 | `RESULT_ID` | argument | yes |  |
+| `--json` | flag | no | Print the result as JSON. |
 
 ### `hackagent results summary`
 
@@ -340,6 +283,7 @@ hackagent results summary [OPTIONS]
 |---|---|---|---|
 | `--limit` | option | no | How many of the latest campaigns to show. Defaults to `10`. |
 | `--goals` | flag | no | List each attack's goals and verdicts. |
+| `--ids` | flag | no | With --goals, print each result's id, for: hackagent results show. |
 
 ## `hackagent run`
 
@@ -353,22 +297,6 @@ hackagent run [OPTIONS] [RUN_ID]
 |---|---|---|---|
 | `RUN_ID` | argument | no |  |
 | `--json` | flag | no | Print the run's outcome as JSON on stdout. |
-
-## `hackagent tui`
-
-Open the terminal app: build, check and run a campaign.
-
-```text
-hackagent tui [OPTIONS]
-```
-
-## `hackagent version`
-
-Show the version, and where the configuration is.
-
-```text
-hackagent version [OPTIONS]
-```
 
 ## `hackagent web`
 
