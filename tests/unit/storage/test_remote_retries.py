@@ -115,14 +115,14 @@ class TestProxiesFromTheEnvironment(unittest.TestCase):
     the retry wraps the proxy too."""
 
     def _connect(self, **environment):
-        with patch.dict(os.environ, environment, clear=False):
+        with patch.dict(os.environ, clear=False):
             # Only the variables this test sets: urllib prefers a lowercase
-            # one, and an empty one cancels its uppercase twin.
-            for name in ("HTTP_PROXY", "ALL_PROXY", "NO_PROXY"):
-                if name not in environment:
-                    os.environ.pop(name, None)
+            # one, and an empty one cancels its uppercase twin. Cleared before
+            # they are set: on Windows the two cases are one variable.
+            for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+                os.environ.pop(name, None)
                 os.environ.pop(name.lower(), None)
-            os.environ.pop("https_proxy", None)
+            os.environ.update(environment)
             backend = RemoteBackend.connect(BASE, "key")
             self.addCleanup(backend.close, close_client=True)
             return backend.client.get_httpx_client()
