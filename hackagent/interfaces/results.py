@@ -164,6 +164,7 @@ def outcome_of(runs: Sequence[Any], counted: Mapping[str, Counts], status: str) 
         try:
             goals += int(config.get("expected_total_goals") or 0)
         except (TypeError, ValueError):
+            # A run with an unreadable goal count adds none to the total.
             pass
     return outcome(broken, goals, status, recorded)
 

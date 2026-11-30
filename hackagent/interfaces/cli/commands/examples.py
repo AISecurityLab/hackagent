@@ -254,7 +254,6 @@ def _ollama_models_in(campaign_path: Path) -> dict[str, str]:
 
 
 # What an example needs running before it, kept with the examples.
-_Target = examples_catalog.Target
 _TARGETS = examples_catalog.TARGETS
 _MANUAL_TARGETS = examples_catalog.MANUAL_TARGETS
 
