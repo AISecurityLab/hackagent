@@ -114,9 +114,7 @@ class CampaignDraft(Document):
     """A mutable campaign document with path-based access."""
 
     def __init__(self, document: Optional[dict[str, Any]] = None) -> None:
-        self.data: dict[str, Any] = copy.deepcopy(
-            DEFAULT_DOCUMENT if document is None else document
-        )
+        super().__init__(DEFAULT_DOCUMENT if document is None else document)
 
     def items(self, path: Path) -> list[Any]:
         found, value = self.get(path)
