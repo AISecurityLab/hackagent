@@ -48,7 +48,7 @@ def _sources() -> list[Path]:
 
 def _found(pattern: re.Pattern[str]) -> list[str]:
     return [
-        f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
+        f"{path.relative_to(ROOT).as_posix()}:{number}: {line.strip()}"
         for path in _sources()
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if pattern.search(line)
