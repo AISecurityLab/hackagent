@@ -1,6 +1,6 @@
 [project]
 name = "hackagent"
-version = "0.17.0"
+version = "0.20.0"
 description = "The open-source red-team toolkit for AI models and agents"
 authors = [
     {name = "AI Security Lab", email = "ais@ai4i.it"}

@@ -269,7 +269,6 @@ def _in_place_off_the_app() -> Any:
     runs the campaign in. Threads finish in their own order, and a line one
     of them logs late would land after the frame it belongs in; on one loop
     there is one order. The app's own thread keeps the real thing."""
-    import asyncio
     import threading
 
     real = asyncio.to_thread
@@ -333,11 +332,11 @@ def preload() -> None:
     ``uuid4`` or ``monotonic``: the app, the runner, storage, every attack.
     One imported later would keep the real ones."""
     import hackagent.attacks.techniques.trace  # noqa: F401
-    import hackagent.interfaces.tui.app  # noqa: F401
     import hackagent.orchestrator.campaign.runner  # noqa: F401
     import hackagent.orchestrator.execution  # noqa: F401
     import hackagent.storage.local  # noqa: F401
     from hackagent.attacks.techniques.registry import ATTACKS, get_attack_class
+    from hackagent.interfaces.tui.app import HackAgentTUI  # noqa: F401
 
     for name in ATTACKS:
         get_attack_class(name)
