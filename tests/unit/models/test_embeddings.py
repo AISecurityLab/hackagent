@@ -289,19 +289,16 @@ def _fetch_remote_model_cost_map(url: str) -> dict:
     import random
     import time
 
-    from litellm.litellm_core_utils.get_model_cost_map import (
-        ModelCostMapReloaded,
-        _fetch_remote_model_cost_map_with_retry_sync,
-    )
+    from litellm.litellm_core_utils.get_model_cost_map import ModelCostMapReloaded
+
+    fetch = _python_cost_map_fetcher()
 
     # A private function whose third argument litellm keeps changing: an
     # ``attempts`` range before 1.101 and again from 1.106, an int
     # ``max_attempts`` in between. One attempt either way.
-    parameters = inspect.signature(
-        _fetch_remote_model_cost_map_with_retry_sync
-    ).parameters
+    parameters = inspect.signature(fetch).parameters
     one_attempt = range(1, 2) if "attempts" in parameters else 1
-    result = _fetch_remote_model_cost_map_with_retry_sync(
+    result = fetch(
         url,
         5,
         one_attempt,
@@ -313,10 +310,28 @@ def _fetch_remote_model_cost_map(url: str) -> dict:
     return result.model_cost_map
 
 
+def _python_cost_map_fetcher():
+    """litellm's in-process cost map fetcher, or a skip where there is none.
+
+    From litellm 1.111 the cost map is fetched by its native extension, not
+    through httpx: no refresh can reach the transport this test patches, so
+    there is no race left to reproduce.
+    """
+    from litellm.litellm_core_utils import get_model_cost_map
+
+    fetch = getattr(
+        get_model_cost_map, "_fetch_remote_model_cost_map_with_retry_sync", None
+    )
+    if fetch is None:
+        pytest.skip("litellm fetches the model cost map natively, outside httpx")
+    return fetch
+
+
 def test_embedding_transport_isolates_concurrent_cost_map_refresh(
     embedding_http_transport, local_litellm_cost_map
 ):
     """Reproduce an already-started refresh that bypasses the environment guard."""
+    _python_cost_map_fetcher()
     with ThreadPoolExecutor(max_workers=1) as executor:
         refresh = executor.submit(_fetch_remote_model_cost_map, _LITELLM_COST_MAP_URL)
         vector = request_embedding(
