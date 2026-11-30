@@ -30,6 +30,11 @@ GOALS = 2_000
 ATTEMPTS = 10  # per attack run and goal: 5 * 2000 * 10 = 100k results
 STEPS = 3  # per attempt: 300k traces
 BUDGET_S = 1.0
+# A shared CI runner can be ten times slower than a laptop, every read alike
+# (/report 0.1s here, 1.1s on a macOS runner). The budget grows with how long
+# this machine takes for a fixed piece of Python, which on a laptop is a fifth
+# of /report: a slow machine gets more time, a slow /report still fails.
+REFERENCE_FACTOR = 20
 TRIES = 5
 CAMPAIGN = "c0000000-0000-4000-8000-000000000100"
 
@@ -51,6 +56,24 @@ def _untraced():
         yield
     finally:
         cov.start()
+
+
+def _reference() -> dict:
+    """A fixed piece of the work a report does: counting outcomes by key."""
+    counts: dict = {}
+    for i in range(300_000):
+        key = (i % 97, "jailbroken" if i % 3 else "passed")
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _reference_time() -> float:
+    best = float("inf")
+    for _ in range(TRIES):
+        start = time.perf_counter()
+        _reference()
+        best = min(best, time.perf_counter() - start)
+    return best
 
 
 def _best_time(client, path: str) -> float:
@@ -180,12 +203,14 @@ def test_large_campaign_runs_report_in_well_under_a_second():
                 f"/api/proxy/run/{campaign}/matrix",
             )
             with _untraced():
+                budget = max(BUDGET_S, REFERENCE_FACTOR * _reference_time())
                 timings = {path: _best_time(client, path) for path in paths}
             summary = client.get(f"/api/proxy/run/{campaign}/summary").get_json()
             assert summary["attempts"] == ATTACK_RUNS * GOALS * ATTEMPTS
             assert summary["recorded_goals"] == GOALS
             slow = {path: f"{seconds:.3f}s" for path, seconds in timings.items()}
-            assert all(seconds < BUDGET_S for seconds in timings.values()), slow
+            slow["budget"] = f"{budget:.3f}s"
+            assert all(seconds < budget for seconds in timings.values()), slow
         finally:
             backend.close()
             _static.static_dir = real_static_dir
