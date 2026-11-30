@@ -44,6 +44,9 @@ jobs:
           # A scheduled run starts from the default branch; the demos are
           # recorded from stage, and proposed against it.
           ref: stage
+          # Keep github.token out of .git/config: git would send it instead of
+          # the PAT in the push URL below, and it cannot write here.
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
