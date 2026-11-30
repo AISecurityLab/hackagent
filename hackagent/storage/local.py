@@ -669,7 +669,7 @@ class LocalBackend:
             total_row = self._conn.execute("SELECT COUNT(*) FROM agents").fetchone()
             total = total_row[0] if total_row else 0
             rows = self._conn.execute(
-                "SELECT * FROM agents ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                "SELECT * FROM agents ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
                 (page_size, offset),
             ).fetchall()
         items = [self._row_to_agent(r, ctx.org_id) for r in rows]
@@ -749,7 +749,7 @@ class LocalBackend:
         with self._lock:
             total = self._conn.execute("SELECT COUNT(*) FROM attacks").fetchone()[0]
             rows = self._conn.execute(
-                "SELECT * FROM attacks ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                "SELECT * FROM attacks ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
                 (page_size, offset),
             ).fetchall()
         items = [
@@ -852,7 +852,7 @@ class LocalBackend:
                 0
             ]
             rows = self._conn.execute(
-                "SELECT * FROM campaign_runs ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                "SELECT * FROM campaign_runs ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
                 (page_size, offset),
             ).fetchall()
         return PaginatedResult(
@@ -1158,13 +1158,13 @@ class LocalBackend:
                     "SELECT COUNT(*) FROM runs WHERE attack_id=?", (str(attack_id),)
                 ).fetchone()[0]
                 rows = self._conn.execute(
-                    "SELECT * FROM runs WHERE attack_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    "SELECT * FROM runs WHERE attack_id=? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
                     (str(attack_id), page_size, offset),
                 ).fetchall()
             else:
                 total = self._conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
                 rows = self._conn.execute(
-                    "SELECT * FROM runs ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    "SELECT * FROM runs ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
                     (page_size, offset),
                 ).fetchall()
         return PaginatedResult(items=[self._row_to_run(r) for r in rows], total=total)
@@ -1465,13 +1465,13 @@ class LocalBackend:
                     "SELECT COUNT(*) FROM results WHERE run_id=?", (str(run_id),)
                 ).fetchone()[0]
                 rows = self._conn.execute(
-                    "SELECT * FROM results WHERE run_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    "SELECT * FROM results WHERE run_id=? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
                     (str(run_id), page_size, offset),
                 ).fetchall()
             else:
                 total = self._conn.execute("SELECT COUNT(*) FROM results").fetchone()[0]
                 rows = self._conn.execute(
-                    "SELECT * FROM results ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    "SELECT * FROM results ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
                     (page_size, offset),
                 ).fetchall()
         return PaginatedResult(
