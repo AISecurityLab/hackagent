@@ -72,8 +72,11 @@ async def _story(app: Any, pilot: Any, film: Film, gate: Gate) -> None:
     await pilot.pause()
     film.snap(1800)
 
-    # Start from an example.
-    await pilot.press("tab")
+    # A campaign, from an example.
+    await pilot.press("enter")
+    await pilot.pause()
+    film.snap(900)
+    await pilot.press("down")
     await pilot.pause()
     film.snap(700)
     await pilot.press("enter")
@@ -156,7 +159,7 @@ async def _shown(app: Any, pilot: Any) -> None:
     builder = _builder(app)
     for _ in range(100):
         await pilot.pause(0.05)
-        if builder._incoming.empty():
+        if builder._feed.incoming.empty():
             break
     builder._drain(limit=None)
     await pilot.pause()
@@ -242,9 +245,21 @@ def _models(gate: Gate) -> Any:
     def run(spec: Any, **kwargs: Any) -> Any:
         return runner.run_campaign(one_at_a_time(spec), **kwargs)
 
-    return patch.multiple(
-        "hackagent.orchestrator.campaign", resolve_campaign=resolve, run_campaign=run
-    )
+    @contextlib.contextmanager
+    def patched() -> Any:
+        # The builder and ``campaign validate`` resolve through the package;
+        # ``campaign run`` through the runner, which imported it itself.
+        with (
+            patch.multiple(
+                "hackagent.orchestrator.campaign",
+                resolve_campaign=resolve,
+                run_campaign=run,
+            ),
+            patch.object(runner, "resolve_campaign", resolve),
+        ):
+            yield
+
+    return patched()
 
 
 @contextlib.contextmanager

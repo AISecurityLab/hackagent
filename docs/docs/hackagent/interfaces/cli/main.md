@@ -16,41 +16,9 @@ Main command-line interface for HackAgent security testing toolkit.
 def init(ctx)
 ```
 
-🚀 Initialize HackAgent CLI configuration
+Set up HackAgent for the first time.
 
-Interactive setup wizard for first-time users.
-
-#### version
-
-```python
-@cli.command()
-@click.pass_context
-@handle_errors
-def version(ctx)
-```
-
-📋 Show version information
-
-#### tui
-
-```python
-@cli.command()
-@click.pass_context
-@handle_errors
-def tui(ctx)
-```
-
-🖥️ Launch the campaign builder
-
-Opens a full-screen app that builds a campaign, checks it as you type, and
-runs it. Start from a template or open an existing campaign.yaml.
-
-
-Keys:
-  F1      what this screen is, and every key
-  ctrl+r  run the campaign
-  ctrl+s  save it to a file
-  q       quit
+Asks where results are kept and how much the log says, and saves it.
 
 #### doctor
 
@@ -61,9 +29,10 @@ Keys:
 def doctor(ctx)
 ```
 
-🔍 Diagnose common configuration issues
+Check the setup for common problems.
 
-Checks your setup and provides helpful troubleshooting information.
+Says what is missing, and how to fix it: what the terminal app&#x27;s Setup
+screen shows.
 
 #### main
 
