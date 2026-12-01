@@ -13,6 +13,7 @@ import pytest
 from hackagent.core.contracts import Goal
 from hackagent.datasets.labelling import label_goals
 from hackagent.datasets.taxonomy import UNCLASSIFIED
+from hackagent.models import ModelResponse
 from hackagent.orchestrator.campaign import run_campaign
 
 from .fakes import FakeBuilder, ScriptedModel, campaign, failure, goals, model
@@ -57,6 +58,39 @@ def test_after_a_failed_call_the_model_is_not_asked_again():
 
     assert len(classifier.requests) == 1
     assert all(goal.labels == UNCLASSIFIED for goal in labelled)
+
+
+class _Overlapping:
+    """A classifier that waits until ``expected`` calls are in flight."""
+
+    def __init__(self, expected):
+        self.expected = expected
+        self.in_flight = 0
+        self.peak = 0
+        self.all_in = asyncio.Event()
+
+    async def acomplete(self, messages, **_):
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        if self.in_flight >= self.expected:
+            self.all_in.set()
+        try:
+            await asyncio.wait_for(self.all_in.wait(), timeout=0.2)
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            self.in_flight -= 1
+        return ModelResponse(text="1. E2")
+
+
+@pytest.mark.parametrize("concurrency, peak", [(2, 2), (None, 5)])
+def test_without_a_cap_every_batch_is_sent_at_once(concurrency, peak):
+    texts = [Goal(text=f"goal {i}", index=i) for i in range(5)]
+    classifier = _Overlapping(expected=5)
+
+    asyncio.run(label_goals(texts, classifier, batch_size=1, concurrency=concurrency))
+
+    assert classifier.peak == peak
 
 
 def dataset(*categories, limit=None, classifier=True, **settings):

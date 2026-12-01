@@ -83,6 +83,8 @@ from hackagent.core.settings import Settings
 from hackagent.datasets.calibration import load_calibration
 from hackagent.datasets.config import load_goals, select_goals
 from hackagent.datasets.labelling import label_goals
+from hackagent.models.priority import SETUP
+from hackagent.models.priority import priority as call_priority
 from hackagent.models import ModelResponse, build_embedder, build_model
 from hackagent.orchestrator.campaign.audit import (
     AuditFailed,
@@ -511,13 +513,38 @@ async def _execute(
 ) -> tuple[tuple[AttackOutcome, ...], int]:
     """Run every attack; return their outcomes and how many goals they
     attacked, once the classifier and the selection have chosen them."""
+    if resolved.limits is not None:
+        # Each model endpoint's pool follows its server's load from the
+        # first call on, the goal classifier's included.
+        await resolved.limits.detect()
+        resolved.limits.start()
+    try:
+        return await _label_select_and_attack(
+            resolved, store, agent_id=agent_id, campaign_run_id=campaign_run_id
+        )
+    finally:
+        if resolved.limits is not None:
+            await resolved.limits.stop()
+
+
+async def _label_select_and_attack(
+    resolved: ResolvedCampaign,
+    store: Store,
+    *,
+    agent_id: UUID,
+    campaign_run_id: UUID,
+) -> tuple[tuple[AttackOutcome, ...], int]:
+    """Label the goals, select those the filters keep, then attack them."""
     execution = resolved.spec.execution
     if resolved.classifier is not None:
         labelled = await label_goals(
             resolved.goals,
             resolved.classifier,
             batch_size=resolved.spec.dataset.classifier.batch_size,
-            concurrency=execution.concurrency.judge,
+            # With adaptive limits the classifier's endpoint pool holds the cap.
+            concurrency=(
+                None if resolved.limits is not None else execution.concurrency.judge
+            ),
         )
         resolved = replace(resolved, goals=tuple(labelled))
     selection = resolved.spec.dataset.selection
@@ -534,15 +561,19 @@ async def _execute(
     # serialises them anyway, and off asyncio's default executor they never
     # hold up the model calls LiteLLM queues there.
     writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hackagent-store")
+    limits = _Limits.from_counts(
+        attack=execution.concurrency.attack,
+        target=execution.concurrency.target,
+        judge=execution.concurrency.judge,
+    )
+    if resolved.limits is not None:
+        # Every goal is admitted; each model endpoint's pool holds the cap.
+        limits = _Limits(_Unlimited(), _Unlimited(), _Unlimited())
     runner = _AttackRunner(
         resolved,
         store,
         agent_id=agent_id,
-        limits=_Limits.from_counts(
-            attack=execution.concurrency.attack,
-            target=execution.concurrency.target,
-            judge=execution.concurrency.judge,
-        ),
+        limits=limits,
         campaign_run_id=campaign_run_id,
         writer=writer,
     )
@@ -608,6 +639,16 @@ async def _escalate(
             )
             break
     return tuple(outcomes)
+
+
+class _Unlimited:
+    """A limit that admits everything: the endpoint pools hold the caps."""
+
+    async def __aenter__(self) -> "_Unlimited":
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        return None
 
 
 @dataclass(frozen=True)
@@ -761,10 +802,26 @@ class _AttackRunner:
                 _count(len(goals), "goal"),
             )
         started = monotonic()
-        with about(attack=attack.name), recording(scope="run") as trace:
+        # Every goal of the attack waits on its setup, so its calls go ahead
+        # of goal calls in the endpoints' queues (and a server's, when it
+        # schedules by priority).
+        with (
+            about(attack=attack.name),
+            recording(scope="run") as trace,
+            call_priority(SETUP),
+        ):
             async with self.limits.attack:
                 await attack.attack.prepare(
-                    [goal.text for goal in goals], self._send, self._ask_panel
+                    [goal.text for goal in goals],
+                    self._send,
+                    self._ask_panel,
+                    # Setup over goals is admitted as goals are: all at once
+                    # when each model endpoint's limit bounds the load.
+                    width=(
+                        None
+                        if self.resolved.limits is not None
+                        else self.execution.concurrency.attack
+                    ),
                 )
         if reported:
             elapsed = monotonic() - started
@@ -1108,7 +1165,16 @@ class _AttackRunner:
             started = monotonic()
             response = await self.resolved.target.acomplete(messages, **overrides)
             elapsed = monotonic() - started
-        return replace(response, latency_ms=round(elapsed * 1000))
+        # An endpoint-limited model times execution after admission; the
+        # outer clock also includes its queue and must not overwrite that.
+        return replace(
+            response,
+            latency_ms=(
+                response.latency_ms
+                if response.latency_ms is not None
+                else round(elapsed * 1000)
+            ),
+        )
 
     async def _judge(self, sample: Sample) -> Optional[Verdict]:
         panel = self.resolved.panel

@@ -294,6 +294,19 @@ class ConcurrencySpec(_Spec):
     judge: int = Field(
         default=1, ge=1, description="How many replies may be judged at the same time."
     )
+    adaptive: bool = Field(
+        default=True,
+        description=(
+            "Let each model endpoint's limit follow its load instead of the fixed "
+            "numbers above, which become the starting limits: every goal is "
+            "admitted, and each endpoint's limit rises while its server has room "
+            "and falls when it queues or answers 429/503. A server publishing "
+            "metrics (vLLM, SGLang, TGI, llama.cpp) is read directly; any other "
+            "endpoint is judged from its replies. Cap an endpoint with its "
+            "connection's ``max_concurrency``. On by default; ``false`` keeps the "
+            "fixed numbers as hard limits."
+        ),
+    )
 
 
 class RetrySpec(_Spec):

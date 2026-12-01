@@ -64,3 +64,25 @@ def test_a_guarded_escalating_campaign_says_so():
     assert rows["Guardrails"] == "on"
     assert rows["Classifier"] == "on"
     assert rows["Escalate"] == "on"
+
+
+def test_adaptive_limits_start_each_endpoint_at_its_roles_concurrency():
+    resolved = _resolve(
+        execution={
+            "concurrency": {"attack": 5, "target": 12, "judge": 3, "adaptive": True}
+        }
+    )
+    pools = {key: limit.pool.capacity for key, limit in resolved.limits.limits.items()}
+    assert pools == {"http://127.0.0.1:8000/v1": 12, "http://127.0.0.1:8001/v1": 3}
+
+
+def test_fixed_limits_build_no_endpoint_pools():
+    assert _resolve(execution={"concurrency": {"adaptive": False}}).limits is None
+
+
+def test_limits_adapt_unless_a_campaign_fixes_them():
+    pools = {
+        key: limit.pool.capacity for key, limit in _resolve().limits.limits.items()
+    }
+    # Each starts at its role's configured concurrency (1 by default) and grows.
+    assert pools == {"http://127.0.0.1:8000/v1": 1, "http://127.0.0.1:8001/v1": 1}

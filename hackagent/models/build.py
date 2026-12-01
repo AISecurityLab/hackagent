@@ -162,6 +162,7 @@ def _litellm_model(config: ModelConfig) -> LiteLLMModel:
     generation = config.generation
     return LiteLLMModel(
         model_name,
+        send_priority=connection.provider.strip().lower() in SCHEDULES_BY_PRIORITY,
         connection=ModelConnection(
             api_base=endpoint,
             api_key=api_key,
@@ -175,6 +176,12 @@ def _litellm_model(config: ModelConfig) -> LiteLLMModel:
             ),
         ),
     )
+
+
+#: Servers whose requests can carry a ``priority`` (vLLM run with
+#: ``--scheduling-policy priority`` honours it; in its default mode it is
+#: ignored).
+SCHEDULES_BY_PRIORITY = frozenset({"vllm"})
 
 
 def _native_model_classes() -> dict:

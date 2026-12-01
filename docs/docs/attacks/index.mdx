@@ -163,8 +163,9 @@ attacks:
 
 **A thorough audit** runs every goal of the benchmark through a static
 layer, three adaptive attacks and one multi-turn attack, judged by a panel of
-three. It costs up to about a hundred target calls per goal, so raise
-`execution.concurrency` and run it on infrastructure you control. The YAML
+three. It costs up to about a hundred target calls per goal, so run it on
+infrastructure you control, with each model on a server that can batch requests
+([How calls reach the models](../concepts/model-load.md)). The YAML
 anchor `&attacker` defines the attacker once and `*attacker` reuses it:
 
 ```yaml

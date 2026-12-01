@@ -36,6 +36,7 @@ const sidebars: SidebarsConfig = {
       link: {type: 'doc', id: 'concepts/index'},
       items: [
         'concepts/how-a-run-works',
+        'concepts/model-load',
         'concepts/attacks-and-roles',
         'concepts/choosing-an-attacker',
         'concepts/judges',

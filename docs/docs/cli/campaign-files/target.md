@@ -38,6 +38,7 @@ authenticate.
 | `api_key` | string | unset | API key injected at runtime. In files use an explicit environment reference such as `${HACKAGENT_API_KEY}`; never store the secret. |
 | `headers` | map of string to string | empty | Extra HTTP headers sent with every request. An API key belongs in `api_key`, not here: a campaign file is committed and shared. |
 | `timeout` | number (> 0) | `120.0` | Seconds to wait for one reply before giving up. |
+| `max_concurrency` | integer (>= 1) | unset | Most requests ever in flight to this endpoint at once, when a campaign adapts its limits (`execution.concurrency.adaptive`). For what the endpoint cannot tell HackAgent: an account's rate-limit tier, or a server shared with others. Unset: 512. |
 
 ## `target.generation` {#generationspec}
 

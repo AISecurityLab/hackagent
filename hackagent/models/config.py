@@ -86,6 +86,16 @@ class ConnectionSpec(BaseModel):
     timeout: PositiveFloat = Field(
         default=120.0, description="Seconds to wait for one reply before giving up."
     )
+    max_concurrency: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Most requests ever in flight to this endpoint at once, when a campaign "
+            "adapts its limits (``execution.concurrency.adaptive``). For what the "
+            "endpoint cannot tell HackAgent: an account's rate-limit tier, or a "
+            "server shared with others. Unset: 512."
+        ),
+    )
 
 
 class GenerationSpec(BaseModel):

@@ -211,11 +211,15 @@ attack in the campaign:
 
 - `mode: parallel` runs the attacks at the same time instead of one after
   another. `escalate` always runs them in order.
-- [`concurrency`](../cli/campaign-files/execution.md#concurrencyspec) caps how
-  many goals are attacked at once (`attack`), how many requests wait on the
-  target (`target`) and how many replies are judged at once (`judge`). Many
-  attacks send several requests per goal at once (PAIR's streams, TAP's
-  branches, BoN's candidates), so `target` is usually the one to raise.
+- [`concurrency`](../cli/campaign-files/execution.md#concurrencyspec) sets
+  where each model endpoint's limit starts: the target's (`target`), the
+  judges' (`judge`) and the helper models' (`attack`). Each limit then follows
+  its server's load ([How calls reach the models](../concepts/model-load.md)),
+  so a campaign rarely needs these raised; cap a busy or rate-limited
+  endpoint with its connection's `max_concurrency` instead. With
+  `adaptive: false` they are hard limits, and `target` is usually the one to
+  raise: many attacks send several requests per goal at once (PAIR's streams,
+  TAP's branches, BoN's candidates).
 - [`retries.roles`](../cli/campaign-files/execution.md#retryspec) retries a
   failed call to a helper model (not to an embedder), as `retries.target` and `retries.judges` do
   for the target and the judges.

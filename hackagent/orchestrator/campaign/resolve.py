@@ -33,6 +33,9 @@ from hackagent.models import (
     build_embedder,
     build_model,
 )
+from hackagent.models.limits import EndpointLimits, LimitedModel, limited_embedder
+from hackagent.models.provider_config import get_provider_config
+from hackagent.models.retry import RetryingModel
 from hackagent.orchestrator.campaign.spec import (
     AttackSpec,
     CampaignSpec,
@@ -80,6 +83,9 @@ class ResolvedCampaign:
     classifier: Optional[Model] = None
     #: One reachability check per distinct model, for preflight.
     probes: tuple["Probe", ...] = ()
+    #: Per-endpoint limits every model call goes through, when the campaign
+    #: adapts its limits (``execution.concurrency.adaptive``); else ``None``.
+    limits: Optional[EndpointLimits] = None
 
 
 def resolve_campaign(
@@ -102,16 +108,56 @@ def resolve_campaign(
     factory = ModelFactory(settings if settings is not None else Settings.resolve())
     models: dict[int, Model] = {}
     embedders: dict[int, Any] = {}
+    concurrency = spec.execution.concurrency
+    limits = EndpointLimits() if concurrency.adaptive else None
 
-    def recorded_build(config: ModelConfig, *, retries: int = 0) -> Model:
-        model = build(factory.with_model_credentials(config), retries=retries)
-        models.setdefault(id(config), model)
-        return model
+    def limit_of(config: ModelConfig, start: int):
+        """The endpoint limit ``config``'s calls share, made with ``start``
+        slots (the role's configured concurrency) on first use. A launched
+        agent (CLI, ADK, web) reports no load, so its limit stays at ``start``."""
+        assert limits is not None
+        connection = config.connection
+        fixed = get_provider_config(connection.type) is None
+        return limits.pool_for(
+            connection.endpoint,
+            f"{connection.provider}/{config.name}",
+            start,
+            start if fixed else connection.max_concurrency,
+        )
+
+    def builder(start: int) -> Callable[..., Model]:
+        """Build a model of a role whose configured concurrency is ``start``."""
+
+        def recorded_build(config: ModelConfig, *, retries: int = 0) -> Model:
+            configured = factory.with_model_credentials(config)
+            if limits is None:
+                model = build(configured, retries=retries)
+            else:
+                # Inside any retries, so each attempt (a 429 included) is
+                # limited and seen by the endpoint's probe.
+                model = LimitedModel(
+                    build(configured, retries=0), limit_of(config, start)
+                )
+                if retries:
+                    model = RetryingModel(model, retries)
+            models.setdefault(id(config), model)
+            return model
+
+        return recorded_build
 
     def recorded_embed(config: ModelConfig) -> Any:
         embed = build_embed(factory.with_model_credentials(config))
+        if limits is not None:
+            embed = limited_embedder(embed, limit_of(config, concurrency.attack))
         embedders.setdefault(id(config), embed)
         return embed
+
+    # Each role's pool starts at that role's configured concurrency: the
+    # target's (and its guardrails'), the judges' (and the goal classifier's),
+    # the attack helpers'.
+    target_build = builder(concurrency.target)
+    judge_build = builder(concurrency.judge)
+    role_build = builder(concurrency.attack)
 
     retries = spec.execution.retries
     goals = tuple(load(spec.dataset))
@@ -120,28 +166,30 @@ def resolve_campaign(
         spec=spec,
         goals=goals,
         target=_guarded(
-            recorded_build(spec.target, retries=retries.target),
+            target_build(spec.target, retries=retries.target),
             spec.guardrails,
-            recorded_build,
+            target_build,
             retries.target,
         ),
-        panel=build_panel(spec.evaluation, recorded_build, retries=retries.judges),
+        panel=build_panel(spec.evaluation, judge_build, retries=retries.judges),
         attacks=tuple(
             resolve_attack(
                 attack,
-                recorded_build,
+                role_build,
                 retries=retries.roles,
                 build_embed=recorded_embed,
             )
             for attack in spec.attacks
         ),
         classifier=(
-            recorded_build(spec.dataset.classifier, retries=retries.roles)
+            judge_build(spec.dataset.classifier, retries=retries.judges)
             if spec.dataset.classifier is not None
             else None
         ),
     )
-    resolved = replace(resolved, probes=model_probes(spec, models, embedders))
+    resolved = replace(
+        resolved, probes=model_probes(spec, models, embedders), limits=limits
+    )
     logger.info("campaign · %s", ready_line(resolved))
     return resolved
 
