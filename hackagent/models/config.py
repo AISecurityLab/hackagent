@@ -44,8 +44,10 @@ class ConnectionSpec(BaseModel):
         min_length=1,
         description=(
             "A label for who serves the model (``openai``, ``ollama``, ``vllm``, "
-            "``local``…). Informational only: launch tooling reads it, but the "
-            "request path uses ``type``."
+            "``local``…). The request path uses ``type``; launch tooling reads "
+            "this label, and for ``vllm`` and ``sglang`` a request ending with "
+            "an assistant message (an attack's prefilled answer) asks the server "
+            "to continue it rather than answer after it."
         ),
     )
     type: AgentType = Field(
