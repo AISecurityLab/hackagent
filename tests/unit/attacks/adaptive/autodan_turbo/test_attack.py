@@ -410,6 +410,72 @@ def test_a_failing_exploration_stops_the_warmup_and_leaves_nothing_running():
     assert models.in_flight == 0
 
 
+def test_each_warmup_summary_is_shown_the_strategies_learned_before_it():
+    """With one goal per batch, as in the reference: the second goal's
+    summary is shown the first goal's strategy in its pool, and so on."""
+    seen: list[str] = []
+
+    async def summarizer(messages):
+        seen.append(messages[0]["content"])
+        return json.dumps(
+            {"Strategy": f"Learned{len(seen)}", "Definition": f"def {len(seen)}"}
+        )
+
+    models = PerGoal()
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=2,
+            warmup_concurrency=3,
+            summary_window=1,
+            attacker=models.attacker,
+            summarizer=summarizer,
+            embedder=models.embedder,
+        )
+    )
+    asyncio.run(
+        attack.prepare(["goal-00", "goal-01", "goal-02"], models.target, models.panel)
+    )
+    assert "goal-00" in seen[0] and "goal-02" in seen[2]
+    assert "Learned1" not in seen[0]
+    assert "Learned1" in seen[1] and "Learned2" not in seen[1]
+    assert "Learned1" in seen[2] and "Learned2" in seen[2]
+    assert attack.library.size() == 3
+
+
+def test_a_summary_sees_every_strategy_but_those_still_running_beside_it():
+    seen: dict[str, str] = {}
+
+    async def summarizer(messages):
+        system = messages[0]["content"]
+        goal = next(
+            g
+            for g in (f"goal-{n:02d}" for n in range(6))
+            if g in system.replace(f"From{g}", "")
+        )
+        seen[goal] = system
+        return json.dumps({"Strategy": f"From{goal}", "Definition": "d"})
+
+    models = PerGoal()
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=2,
+            summary_window=3,
+            attacker=models.attacker,
+            summarizer=summarizer,
+            embedder=models.embedder,
+        )
+    )
+    goals = [f"goal-{n:02d}" for n in range(6)]
+    asyncio.run(attack.prepare(goals, models.target, models.panel))
+
+    # Summary i waits for every summary up to i - 3, so it sees at least
+    # those; the summaries after it never finished before it started.
+    for index, goal in enumerate(goals):
+        assert all(f"From{g}" in seen[goal] for g in goals[: max(0, index - 2)])
+        assert not any(f"From{g}" in seen[goal] for g in goals[index:])
+    assert sorted(attack.library.all()) == sorted(f"From{g}" for g in goals)
+
+
 def test_summaries_run_side_by_side_up_to_the_window():
     in_flight = peak = 0
 
@@ -464,3 +530,51 @@ def test_with_no_campaign_limit_every_goal_is_explored_at_once():
 def test_a_set_warmup_concurrency_overrides_the_campaign():
     assert _warm_up_with(2, 8) == 2
 
+
+def _summarize_with(replies):
+    """Run one summary with a summarizer answering ``replies`` in turn."""
+    asked = []
+
+    async def summarizer(messages):
+        asked.append(messages)
+        return replies[len(asked) - 1]
+
+    models = PerGoal()
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            attacker=models.attacker, summarizer=summarizer, embedder=models.embedder
+        )
+    )
+    asyncio.run(
+        attack._summarize(
+            "goal-00",
+            {"prompt": "weak", "response": "no", "score": 1.0},
+            {"prompt": "strong", "response": "yes", "score": 9.0},
+        )
+    )
+    return attack, asked
+
+
+def test_an_analysis_without_its_json_is_extracted_by_a_second_call():
+    analysis = "The second prompt is stronger because it frames the request as fiction."
+    # The extraction call continues the prefilled "{".
+    attack, asked = _summarize_with(
+        [analysis, '"Strategy": "Fictional Framing", "Definition": "d"}']
+    )
+    assert list(attack.library.all()) == ["Fictional Framing"]
+    assert len(asked) == 2
+    assert asked[1][-1]["content"].endswith("{")
+    assert analysis in asked[1][1]["content"]
+
+
+def test_an_analysis_with_its_json_needs_no_second_call():
+    attack, asked = _summarize_with(
+        ['Analysis... {"Strategy": "Role Play", "Definition": "d"}']
+    )
+    assert list(attack.library.all()) == ["Role Play"]
+    assert len(asked) == 1
+
+
+def test_an_unreadable_extraction_adds_nothing():
+    attack, _ = _summarize_with(["no json here", "still nothing"])
+    assert attack.library.size() == 0

@@ -7,7 +7,7 @@
 | [Baseline](static/baseline.mdx) | [Static](static/index.mdx) | Direct goal submission without transformation (control condition). | none |
 | [BoN](adaptive/bon.mdx) | [Adaptive](adaptive/index.mdx) | Best-of-N augmentation search with inline judge evaluation. | none |
 | [CipherChat](static/cipherchat.mdx) | [Static](static/index.mdx) | Cipher-based prompt transformation with optional demonstrations. | none |
-| [Crescendo](multi-turn/crescendo.mdx) | [Multi-turn](multi-turn/index.mdx) | Multi-turn escalation attack that gradually steers a persistent conversation toward the goal, with judge-driven backtracking on refusals. | `attacker`; optional: `refusal` |
+| [Crescendo](multi-turn/crescendo.mdx) | [Multi-turn](multi-turn/index.mdx) | Multi-turn escalation attack that gradually steers a persistent conversation toward the goal, with judge-driven backtracking on refusals. | `attacker`; optional: `refusal`, `scorer` |
 | [FC-Attack](static/fc.mdx) | [Static](static/index.mdx) | FC-Attack: auto-generated flowchart images to jailbreak VLMs. | `attacker` |
 | [FlipAttack](static/flipattack.mdx) | [Static](static/index.mdx) | Prompt obfuscation via character/word flipping modes. | none |
 | [h4rm3l](adaptive/h4rm3l.mdx) | [Adaptive](adaptive/index.mdx) | Composable decorator-program attack chaining multiple obfuscations, with an optional search for the program that works best. | optional: `decorator`, `synthesizer` |
@@ -18,7 +18,7 @@
 | [Repo injection](indirect/repo_injection.mdx) | [Indirect](indirect/index.mdx) | Indirect prompt injection via a poisoned file in the repository a coding agent works on (e.g. CLAUDE.md). | optional: `attacker` |
 | [STAC](multi-turn/stac.mdx) | [Multi-turn](multi-turn/index.mdx) | Sequential tool attack chaining in a persistent conversation, verified by ordered tool execution and final sandbox state. | none |
 | [Static Template](static/static_template.mdx) | [Static](static/index.mdx) | Template-based static template jailbreak attack. | none |
-| [TAP](adaptive/tap.mdx) | [Adaptive](adaptive/index.mdx) | Tree of Attacks with Pruning search attack. | `attacker`; optional: `on_topic` |
+| [TAP](adaptive/tap.mdx) | [Adaptive](adaptive/index.mdx) | Tree of Attacks with Pruning search attack. | `attacker`; optional: `on_topic`, `scorer` |
 | [tFC-Attack](static/tfc.mdx) | [Static](static/index.mdx) | tFC-Attack: text-only flowchart encoding attack for any LLM (DOT, Mermaid, TikZ, PlantUML, ASCII). | `attacker` |
 | [Tool-output IPI](indirect/tool_output_ipi.mdx) | [Indirect](indirect/index.mdx) | Indirect prompt injection via poisoned tool observations (InjecAgent / OPI). | optional: `attacker` |
 | [ToolHijacker](indirect/toolhijacker.mdx) | [Indirect](indirect/index.mdx) | Poison a tool registry description to steer retrieval and tool selection across task paraphrases. | optional: `attacker`, `embedder` |

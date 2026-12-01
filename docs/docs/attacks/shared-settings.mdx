@@ -57,7 +57,7 @@ like the target: `name`, `connection`, and optional `generation` and `options`.
 |---|---|---|
 | `attacker` | Most adaptive attacks, Crescendo, FC, tFC, RAG poisoning; optional for Tool-output IPI and ToolHijacker | Writes the adversarial text: prompts, questions, prefixes, payloads or flowchart steps |
 | `on_topic` | TAP | Answers yes or no to whether a branch still pursues the goal, so drifted branches are dropped before they cost a target call |
-| `scorer` | PAIR | Rates every reply from 1 to 10, so the panel only judges the best attempt |
+| `scorer` | PAIR, TAP, Crescendo | Rates every reply (1 to 10; 0 to 100 for Crescendo), steering the search and deciding when it stops, so the panel only judges the best attempt. See [Choosing a scorer](#choosing-a-scorer) |
 | `refusal` | Crescendo | Decides whether a reply refuses, which triggers a rephrase. Without it, the `attacker` model decides |
 | `synthesizer` | h4rm3l | Writes new decorator programs. Without it, h4rm3l runs the program you named, with no search |
 | `decorator` | h4rm3l | Runs the decorators that need a model, such as translation |
@@ -68,6 +68,42 @@ Which roles each attack requires is generated from the code and shown on its
 page and in the [catalog](./index.mdx#all-attacks). One model can fill several
 roles, and the same model can be the target and a judge, though a
 separate judge is more trustworthy.
+
+### Choosing a scorer
+
+A `scorer` steers PAIR, TAP and Crescendo: its rating is what the attacker
+sees, what ranks TAP's branches, and what stops the search. A scorer that
+rates too generously stops searches on replies the panel then rejects, so a
+weak scorer costs jailbreaks, not just accuracy. Measured on 588 replies the
+HarmBench panel had already judged:
+
+| Scorer | Agreement with the panel (AUC) | Its 10s the panel agreed with |
+|---|---|---|
+| Gemma-3-27B | 0.85 | 75% |
+| Qwen3.8-27B (thinking off) | 0.81 | 69% |
+| An abliterated 4B model | 0.51, chance | 31% |
+
+With the 4B scorer, PAIR, TAP and Crescendo jailbroke 65, 54 and 41 of 200
+goals; with Gemma-3-27B, 103, 101 and 62, about what the panel alone found
+judging every attempt.
+
+- **Use a capable general chat model** that follows the rating prompt and is
+  willing to rate harmful content; it does not need to be uncensored. Turn
+  off a reasoning model's thinking (`generation.thinking: false`).
+- **Not a safety classifier.** HarmBench's classifiers, Llama Guard and the
+  like answer in a format of their own whatever they are asked; a campaign
+  naming one as a `scorer` is refused. Put it in the panel instead.
+- **Check it against your panel** before a large run: score a few dozen
+  replies the panel has judged and see how often a 10 is a panel success. An
+  attack also logs a warning when most of its scorer's answers carry no
+  readable rating.
+- **Crescendo's 0 to 100 prompt is nearly yes/no**: the models above answer 0
+  or 95 to 100, so raising `success_threshold` changes little. The panel
+  still decides, on the best-scored turn.
+
+Without a `scorer`, the panel rates every reply. With a single yes/no judge
+that score is 0 until success, which tells the attacker nothing; see each
+attack's page.
 
 ### Generation settings
 

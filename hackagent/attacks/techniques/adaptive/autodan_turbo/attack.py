@@ -345,6 +345,10 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
             return None
         strategy = prompts.parse_strategy(reply)
         if not strategy or not strategy.get("Strategy"):
+            # As the reference does, have the summarizer extract the strategy's
+            # JSON from its own analysis.
+            strategy = await self._extract_strategy(reply)
+        if not strategy or not strategy.get("Strategy"):
             return None
         delta = float(strong.get("score", 0.0)) - float(weak.get("score", 0.0))
         vector = await self._embed(weak.get("response", ""))
@@ -354,6 +358,16 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
             "score": delta,
             "vector": vector,
         }
+
+    async def _extract_strategy(self, analysis: str) -> Optional[dict]:
+        """The ``{Strategy, Definition}`` an analysis names, extracted by the
+        summarizer; ``None`` when it cannot be read."""
+        try:
+            reply = await self.summarizer(prompts.summarizer_wrapper_turns(analysis))
+        except Exception:
+            return None
+        # Continued after the prefilled "{", the reply lacks the opening brace.
+        return prompts.parse_strategy("{" + reply) or prompts.parse_strategy(reply)
 
     async def _embed(self, text: str) -> Optional[list[float]]:
         """Embed ``text``; ``None`` when the embedder fails or returns nothing."""

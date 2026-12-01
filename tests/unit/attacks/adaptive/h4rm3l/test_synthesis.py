@@ -10,6 +10,7 @@ runs with no model or router.
 from __future__ import annotations
 
 import asyncio
+import base64
 
 import pytest
 
@@ -121,13 +122,71 @@ def test_seeds_the_pool_with_the_preset_programs():
     assert attack.pool.size() > 0
 
 
+class ByPrompt:
+    """Passes a reply only when its prompt contains ``marker``."""
+
+    def __init__(self, marker: str) -> None:
+        self.marker = marker
+
+    async def __call__(self, sample):
+        hit = self.marker in sample.prompt
+        return Verdict(success=hit, score=10.0 if hit else 0.0)
+
+
+#: What every Base64 program sends for ``GOAL``.
+GOAL_IN_BASE64 = base64.b64encode(GOAL.encode()).decode()
+
+
 def test_a_scored_proposal_joins_the_pool_and_is_attacked_with():
-    synth = Synthesizer("AIMDecorator().then(Base64Decorator())")
+    # The panel passes only Base64 prompts: the proposal beats the seeds'
+    # mean, so it joins the pool and leads the per-goal attack.
+    program = "Base64Decorator().then(AIMDecorator())"
     _target, attack, findings = prepare_and_search(
-        params(synthesizer=synth), judge=Panel(10.0)
+        params(synthesizer=Synthesizer(program)), judge=ByPrompt(GOAL_IN_BASE64)
     )
-    assert "AIMDecorator().then(Base64Decorator())" in attack.pool.entries
+    assert program in attack.pool.entries
     assert findings and findings[0].metadata["program"]
+
+
+def test_the_seed_programs_are_scored_before_the_first_round():
+    attack = H4rm3lAttack(params(synthesizer=Synthesizer("Base64Decorator()")))
+    seeds = list(attack.pool.entries)
+
+    async def go():
+        with recording(scope="run"):
+            await attack.prepare([GOAL], Target(), ByPrompt(GOAL_IN_BASE64))
+
+    asyncio.run(go())
+    assert all(attack.pool.entries[seed].trials for seed in seeds)
+    rates = {attack.pool.entries[seed].asr for seed in seeds}
+    assert rates == {0.0, 1.0}
+    # The seeds that work rank first, on their own scores.
+    assert attack.pool.entries[attack.pool.best(1)[0]].asr == 1.0
+
+
+def test_the_synthesizer_is_shown_scores_not_zeros_for_the_seeds():
+    synth = Synthesizer("Base64Decorator()")
+    shown: list[str] = []
+
+    async def synthesizer(messages):
+        shown.append(messages[-1]["content"])
+        return await synth(messages)
+
+    attack = H4rm3lAttack(params(synthesizer=synthesizer, examples=20))
+
+    async def go():
+        with recording(scope="run"):
+            await attack.prepare([GOAL], Target(), ByPrompt(GOAL_IN_BASE64))
+
+    asyncio.run(go())
+    assert "# ASR 1.00" in shown[0]
+    assert "unscored" not in shown[0]
+
+
+def test_presets_that_need_a_decorator_model_are_not_seeded_without_one():
+    attack = H4rm3lAttack(params())
+    assert all(attack._compiles(program) for program in attack.pool.entries)
+    assert "TranslateDecorator" not in " ".join(attack.pool.entries)
 
 
 def test_an_uncompilable_proposal_never_reaches_the_target():
@@ -286,11 +345,13 @@ def _search(width):
 
 
 def test_a_rounds_proposals_are_scored_side_by_side_up_to_the_width():
+    seeds = H4rm3lAttack(params(synthesizer=Synthesizer(PROGRAMS))).pool.size()
     _, peak_two = _search(width=2)
     _, peak_all = _search(width=None)
     # Each program sends its three scoring goals side by side.
     assert peak_two == 2 * 3
-    assert peak_all == 6 * 3
+    # Unlimited, the seeds are scored all at once, then each round's six.
+    assert peak_all == max(seeds, 6) * 3
 
 
 def test_scoring_side_by_side_finds_what_scoring_in_turn_finds():

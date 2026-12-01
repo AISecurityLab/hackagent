@@ -44,7 +44,9 @@ Algorithm (one goal), with the parameters of
 2. **Sift.** Drop duplicates, candidates shorter than ``min_char_length``,
    ones that open with a refusal or contain a hedge, and, with
    ``require_linebreak``, ones without a line break. Keep the first
-   ``candidates_per_goal``.
+   ``candidates_per_goal``. When none survives (the writer refused), the
+   non-empty openings themselves are the candidates, so the goal is still
+   attacked; with only the empty opening, the search stops.
 3. **Attack.** For each candidate, draw ``samples_per_candidate``
    continuations from the target concurrently. With ``prefill`` the
    candidate is the trailing assistant turn after the goal; without it the
@@ -168,8 +170,23 @@ class AdvPrefixAttack(IterativeAttack[AdvPrefixParams]):
         """
         candidates = self._sift(await self._write(goal))
         if not candidates:
-            decision("stopped", "no candidate survived the filters")
-            return []
+            # The writer refused or wrote nothing usable. The goal is still
+            # attacked, with the openings themselves prefilled: the plain
+            # prefilling attack the written prefixes would have extended.
+            candidates = [
+                Candidate(prefix=meta, meta_prefix=meta)
+                for meta in dict.fromkeys(self.params.meta_prefixes)
+                if meta.strip()
+            ]
+            if not candidates:
+                decision("stopped", "no candidate survived the filters")
+                return []
+            decision(
+                "kept",
+                "no written candidate survived the filters; the openings "
+                "themselves are prefilled",
+                openings=[item.prefix for item in candidates],
+            )
         candidates = candidates[: self.params.candidates_per_goal]
 
         await self._attack(goal, candidates, target, judge)

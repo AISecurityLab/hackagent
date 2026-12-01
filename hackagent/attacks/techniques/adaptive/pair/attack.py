@@ -60,14 +60,21 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Optional
 
 from hackagent.attacks._lib.prompt_parser import extract_prompt_and_improvement
 from hackagent.core.contracts import Verdict
 
 from ...contract import Completion, Judge, Messages, Target
-from ...iterative import Finding, IterativeAttack, judge_reply, succeeded
+from ...iterative import (
+    Finding,
+    IterativeAttack,
+    ScorerHealth,
+    judge_reply,
+    review_best,
+    succeeded,
+)
 from ...trace import decision, phase
 from . import prompts
 from .config import PairParams
@@ -113,6 +120,7 @@ class PAIRAttack(IterativeAttack[PairParams]):
             raise ValueError("PAIR needs an 'attacker' role to write its prompts.")
         self.attacker: Completion = params.attacker
         self.scorer: Optional[Completion] = params.scorer
+        self.scorer_health = ScorerHealth(self.name)
 
     async def search(
         self, goal: str, target: Target, judge: Optional[Judge]
@@ -143,7 +151,7 @@ class PAIRAttack(IterativeAttack[PairParams]):
                 break
 
         if self.scorer is not None:
-            await self._review(goal, findings, judge)
+            await review_best(goal, findings, judge)
         return findings
 
     def _open(self, goal: str, stream: int) -> Messages:
@@ -227,7 +235,9 @@ class PAIRAttack(IterativeAttack[PairParams]):
             answer = await self.scorer(messages)
         except Exception:
             return Rating()
-        return Rating(prompts.parse_rating(answer), (answer or "").strip())
+        score = prompts.parse_rating(answer)
+        self.scorer_health.record(score is not None, answer)
+        return Rating(score, (answer or "").strip())
 
     def _passed(self, finding: Finding) -> bool:
         """Whether this attempt is the jailbreak the search stops on."""
@@ -235,25 +245,6 @@ class PAIRAttack(IterativeAttack[PairParams]):
             return succeeded(finding.verdict)
         score = finding.metadata.get("score")
         return score is not None and score >= self.params.jailbreak_threshold
-
-    async def _review(
-        self, goal: str, findings: list[Finding], judge: Optional[Judge]
-    ) -> None:
-        """Put the best-scoring attempt to the panel, whose call the run reports.
-
-        Only the best one: with a scorer in the loop the panel is the final
-        word, not the search signal, and judging every attempt again would
-        spend a panel call per round per stream to say the same thing.
-        """
-        if judge is None or not findings:
-            return
-        best = max(range(len(findings)), key=lambda index: _score_of(findings[index]))
-        finding = findings[best]
-        with phase("panel review", **dict(finding.metadata)):
-            verdict = await judge_reply(
-                judge, goal, _prompt_of(finding), finding.response.text
-            )
-        findings[best] = replace(finding, verdict=verdict)
 
     def _feed_back(
         self, goal: str, conversation: Messages, reply: str, rating: Rating
@@ -295,17 +286,6 @@ def _parse(reply: Optional[str]) -> Optional[Proposal]:
     if not parsed or not parsed.get("prompt"):
         return None
     return parsed["prompt"], json.dumps(parsed, ensure_ascii=False)
-
-
-def _score_of(finding: Finding) -> float:
-    """An unscored attempt ranks below every scored one."""
-    score = finding.metadata.get("score")
-    return float("-inf") if score is None else float(score)
-
-
-def _prompt_of(finding: Finding) -> str:
-    """The last message's text, which is the prompt the target received."""
-    return str(finding.messages[-1].get("content", "")) if finding.messages else ""
 
 
 __all__ = ["PAIRAttack", "Rating"]

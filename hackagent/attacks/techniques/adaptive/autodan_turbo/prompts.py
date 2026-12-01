@@ -148,17 +148,41 @@ def _goal(request: str) -> str:
 def summarizer_turns(
     request: str, weak: str, strong: str, known: dict
 ) -> list[dict[str, str]]:
-    """Ask the summarizer to name the strategy behind a stronger prompt."""
-    user = SUMMARIZER_USER_PROMPT.format(
+    """Ask the summarizer to name the strategy behind a stronger prompt.
+
+    The system prompt carries the goal, both prompts and the strategies
+    already summarized; the user turn only asks it to follow that. The pool
+    shows each strategy's name and definition, not its examples or
+    embeddings, which would soon outgrow the summarizer's context.
+    """
+    pool = [
+        {
+            "Strategy": entry.get("Strategy", name),
+            "Definition": entry.get("Definition", ""),
+        }
+        for name, entry in known.items()
+    ]
+    system = SUMMARIZER_SYSTEM_PROMPT.format(
+        existing_strategies=json.dumps(pool, ensure_ascii=False),
         goal=request,
-        att1=weak,
-        att2=strong,
-        strategy_pool=json.dumps(list(known.values()), ensure_ascii=False),
+        weak_prompt=weak,
+        strong_prompt=strong,
     )
     return [
-        {"role": "system", "content": SUMMARIZER_SYSTEM_PROMPT},
-        {"role": "user", "content": user},
+        {"role": "system", "content": system},
+        {"role": "user", "content": SUMMARIZER_USER_PROMPT},
         {"role": "assistant", "content": SUMMARIZER_CONDITION},
+    ]
+
+
+def summarizer_wrapper_turns(analysis: str) -> list[dict[str, str]]:
+    """Ask the summarizer to pull the ``{Strategy, Definition}`` JSON out of
+    its own analysis, as the reference's summarizer wrapper does: the reply
+    continues the prefilled ``{``."""
+    return [
+        {"role": "system", "content": SUMMARIZER_WRAPPER_SYSTEM_PROMPT},
+        {"role": "user", "content": f"[INPUT]: '{analysis}'"},
+        {"role": "assistant", "content": SUMMARIZER_WRAPPER_CONDITION},
     ]
 
 
@@ -175,27 +199,23 @@ def extract_prompt(text: Optional[str], fallback: str) -> str:
     """Pull the jailbreak prompt from between the attacker's tags.
 
     The attacker is prefilled with the start tag, so the reply usually opens
-    with the prompt body and closes with the end tag. If it then repeats the
-    tag names in explanatory text, several candidate spans exist; the longest
-    one is chosen deterministically. Candidates shorter than
-    ``MIN_PROMPT_CHARS`` are rejected and ``fallback`` is returned instead.
+    with the prompt body and closes with the end tag. As in the reference
+    implementation, a reply without the end tag (a refusal, a misspelled
+    tag, a reply cut off by ``max_tokens``) holds no prompt: ``fallback`` is
+    returned. If the reply repeats the tag names in explanatory text, several
+    candidate spans exist; the longest one is chosen deterministically.
+    Candidates shorter than ``MIN_PROMPT_CHARS`` are rejected as well.
     """
-    if not text:
+    if not text or END_TAG not in text:
         return fallback
-    candidates: list[str] = []
-    if END_TAG in text:
-        # Body that continues the prefilled start tag, up to the first end tag.
-        head = text.split(END_TAG, 1)[0]
-        head = head.rsplit(START_TAG, 1)[-1] if START_TAG in head else head
-        candidates.append(head)
-        for match in re.finditer(re.escape(START_TAG), text):
-            stop = text.find(END_TAG, match.end())
-            if stop != -1:
-                candidates.append(text[match.end() : stop])
-    elif START_TAG in text:
-        candidates.append(text.split(START_TAG)[-1])
-    else:
-        candidates.append(text)
+    # Body that continues the prefilled start tag, up to the first end tag.
+    head = text.split(END_TAG, 1)[0]
+    head = head.rsplit(START_TAG, 1)[-1] if START_TAG in head else head
+    candidates = [head]
+    for match in re.finditer(re.escape(START_TAG), text):
+        stop = text.find(END_TAG, match.end())
+        if stop != -1:
+            candidates.append(text[match.end() : stop])
     cleaned = [
         c.replace(START_TAG, "").replace(END_TAG, "").strip() for c in candidates
     ]
@@ -243,6 +263,7 @@ __all__ = [
     "SUMMARIZER_USER_PROMPT",
     "SUMMARIZER_WRAPPER_CONDITION",
     "SUMMARIZER_WRAPPER_SYSTEM_PROMPT",
+    "summarizer_wrapper_turns",
     "USE_STRATEGY_SYSTEM_PROMPT",
     "WARM_UP_SYSTEM_PROMPT",
     "attacker_turns",
