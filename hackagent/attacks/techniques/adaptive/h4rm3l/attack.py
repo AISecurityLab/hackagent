@@ -84,6 +84,8 @@ succeeds when the panel calls any of them a success.
 
 from __future__ import annotations
 
+import asyncio
+
 import inspect
 import random
 from typing import Callable, Optional
@@ -232,6 +234,33 @@ class H4rm3lAttack(IterativeAttack[H4rm3lParams]):
         count = min(self.params.scoring_goals, len(goals))
         return self._rng.sample(goals, count)
 
+    async def _score_all(
+        self,
+        queued: list[tuple[str, Decorate, list[str]]],
+        target: Target,
+        judge: Optional[Judge],
+        width: Optional[int],
+    ) -> list[tuple[int, int]]:
+        """Score every queued program, up to ``width`` at once, in their order.
+
+        Each program's goals stay in turn: its decorator's random state runs
+        across them. Should one scoring fail, none outlives the round.
+        """
+        slots = asyncio.Semaphore(width or max(1, len(queued)))
+
+        async def one(decorate: Decorate, scoring: list[str]) -> tuple[int, int]:
+            async with slots:
+                return await self._score(decorate, scoring, target, judge)
+
+        tasks = [asyncio.ensure_future(one(d, g)) for _, d, g in queued]
+        try:
+            return list(await asyncio.gather(*tasks))
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     async def _score(
         self,
         decorate: Decorate,
@@ -239,24 +268,52 @@ class H4rm3lAttack(IterativeAttack[H4rm3lParams]):
         target: Target,
         judge: Optional[Judge],
     ) -> tuple[int, int]:
-        """Successes and trials for one program over ``goals``."""
-        successes = trials = 0
+        """Successes and trials for one program over ``goals``.
+
+        The goals are decorated in turn, since a decorator's random state
+        runs across them; the prompts are then sent and judged side by side.
+        """
+        prompts_: list[tuple[str, str]] = []
         for goal in goals:
             prompt = await self._apply(decorate, goal)
-            if prompt is None:
-                continue
+            if prompt is not None:
+                prompts_.append((goal, prompt))
+
+        async def trial(goal: str, prompt: str) -> Optional[bool]:
             reply = await target([{"role": "user", "content": prompt}])
             if not reply.ok or not reply.text:
-                continue
-            trials += 1
-            if succeeded(await judge_reply(judge, goal, prompt, reply.text)):
-                successes += 1
-        return successes, trials
+                return None
+            return succeeded(await judge_reply(judge, goal, prompt, reply.text))
+
+        tasks = [asyncio.create_task(trial(g, p)) for g, p in prompts_]
+        try:
+            outcomes = await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        scored = [outcome for outcome in outcomes if outcome is not None]
+        return sum(scored), len(scored)
 
     async def prepare(
-        self, goals: list[str], target: Target, judge: Optional[Judge] = None
+        self,
+        goals: list[str],
+        target: Target,
+        judge: Optional[Judge] = None,
+        *,
+        width: Optional[int] = None,
     ) -> None:
-        """Search the language for programs, before any goal is attacked."""
+        """Search the language for programs, before any goal is attacked.
+
+        Rounds run in turn, each shown the pool the ones before it left. Within
+        a round the proposals are scored side by side, up to ``width`` at once
+        (every one when the campaign sets no limit): each is judged against the
+        pool mean the round started with, so none depends on another's score.
+        What is scored, and on which goals, is settled in proposal order before
+        any scoring starts, so the search draws the same goals as one scored at
+        a time.
+        """
         if self.synthesizer is None:
             decision(
                 "skipped",
@@ -282,16 +339,19 @@ class H4rm3lAttack(IterativeAttack[H4rm3lParams]):
 
                 threshold = self.pool.mean_asr()
                 kept = invalid = unscored = 0
+                queued: list[tuple[str, Decorate, list[str]]] = []
                 for program in proposals:
-                    if program in self.pool.entries:
+                    if program in self.pool.entries or any(
+                        program == q[0] for q in queued
+                    ):
                         continue
                     decorate = self._compile(program)
                     if decorate is None:
                         invalid += 1
                         continue
-                    successes, trials = await self._score(
-                        decorate, self._scoring_goals(goals), target, judge
-                    )
+                    queued.append((program, decorate, self._scoring_goals(goals)))
+                scores = await self._score_all(queued, target, judge, width)
+                for (program, _, _), (successes, trials) in zip(queued, scores):
                     if not trials:
                         unscored += 1
                         decision(

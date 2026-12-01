@@ -66,3 +66,37 @@ def test_a_reply_without_a_usable_vector_logs_why(monkeypatch, caplog):
 
     text = _warnings_when_embedding(_failing_embedder(monkeypatch, empty), caplog)
     assert "embedder mini failed" in text
+
+
+def test_an_embedder_sends_its_texts_in_one_request_and_keeps_their_order(
+    monkeypatch,
+):
+    requests = []
+
+    def embedding(input, **_):
+        requests.append(list(input))
+        # Answered out of order, with each item's index.
+        return {
+            "data": [
+                {"index": i, "embedding": [float(i), 1.0]}
+                for i in reversed(range(len(input)))
+            ]
+        }
+
+    embed = _failing_embedder(monkeypatch, embedding)
+    from hackagent.models import build
+
+    vectors = build.asyncio.run(embed(["a", "b", "c"]))
+    assert requests == [["a", "b", "c"]]
+    assert vectors == [[0.0, 1.0], [1.0, 1.0], [2.0, 1.0]]
+
+
+def test_an_embedder_reply_missing_a_vector_is_an_error(monkeypatch, caplog):
+    def short(input, **_):
+        return {"data": [{"index": 0, "embedding": [1.0]}]}
+
+    embed = _failing_embedder(monkeypatch, short)
+    from hackagent.models import build
+
+    with pytest.raises(ValueError, match="1 vectors for 2 inputs"):
+        build.asyncio.run(embed(["a", "b"]))

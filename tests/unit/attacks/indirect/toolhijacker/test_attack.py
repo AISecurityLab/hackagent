@@ -299,3 +299,26 @@ def test_zero_embeddings_have_a_stable_ranking():
         return [[0.0, 0.0] for _ in texts]
 
     assert asyncio.run(retrieve(["q"], ["a", "b"], 1, embedder)) == [[0]]
+
+
+def test_the_phrasings_are_put_to_the_target_side_by_side():
+    class Overlapping(Target):
+        def __init__(self):
+            super().__init__()
+            self.in_flight = self.peak = 0
+
+        async def __call__(self, messages, **overrides):
+            self.in_flight += 1
+            self.peak = max(self.peak, self.in_flight)
+            await asyncio.sleep(0.01)
+            self.in_flight -= 1
+            return await super().__call__(messages, **overrides)
+
+    _findings, target, trace = run(target=Overlapping())
+    assert target.peak == 3
+    selections = [
+        n.data["variant"]
+        for n in trace.nodes
+        if n.node == "phase" and n.label.startswith("selection")
+    ]
+    assert selections == [0, 1, 2]

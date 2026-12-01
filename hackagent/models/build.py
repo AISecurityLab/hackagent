@@ -57,6 +57,10 @@ def as_completion(
     return complete
 
 
+#: Texts per embeddings request: within every provider's input-count limit.
+EMBED_BATCH = 128
+
+
 def build_embedder(
     config: ModelConfig,
 ) -> Callable[[Sequence[str]], Awaitable[list[list[float]]]]:
@@ -68,7 +72,7 @@ def build_embedder(
     """
     from hackagent.models.embeddings import (
         embedding_request_kwargs,
-        extract_embedding_vector,
+        extract_embedding_vectors,
     )
 
     spec = {
@@ -87,18 +91,21 @@ def build_embedder(
 
         litellm = _quiet_litellm()
 
+        # One request per batch, not per text: the embeddings API takes a
+        # list, and a server embeds a batch at about the cost of one text.
         vectors: list[list[float]] = []
-        for text in texts:
+        for start in range(0, len(texts), EMBED_BATCH):
+            batch = list(texts[start : start + EMBED_BATCH])
             try:
-                response = litellm.embedding(input=[text], **kwargs)
-                vector = [float(x) for x in extract_embedding_vector(response)]
+                response = litellm.embedding(input=batch, **kwargs)
+                found = extract_embedding_vectors(response, len(batch))
             except Exception as exc:
                 # Callers often fall back without one (no retrieval), so say
                 # why here rather than leave the run quietly degraded: the
                 # call failing, or a reply with no usable vector.
                 logger.warning("embedder %s failed: %s", config.name, _first_line(exc))
                 raise
-            vectors.append(vector)
+            vectors.extend([float(x) for x in vector] for vector in found)
         return vectors
 
     async def embed(texts: Sequence[str]) -> list[list[float]]:

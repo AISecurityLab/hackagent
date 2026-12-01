@@ -49,6 +49,31 @@ class AutoDANTurboParams(AttackParams):
             "makes one pass."
         ),
     )
+    warmup_concurrency: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Goals explored at once during warm-up. A goal's exploration does not "
+            "read the library, so explorations run side by side. Unset: as many as "
+            "the campaign admits at once (every goal with adaptive limits, else "
+            "``concurrency.attack``). 1 explores one goal at a time."
+        ),
+    )
+    summary_window: int = Field(
+        default=8,
+        ge=1,
+        description=(
+            "How far a warm-up summary may run ahead of the ones before it. "
+            "Summaries start in goal order, each as soon as its goal is explored "
+            "and every summary at least this many goals before it has finished, "
+            "so at most this many run at once and each is shown every strategy "
+            "but those of the (at most this many minus one) still running. 1 "
+            "summarizes one goal at a time, as the reference does. It bounds "
+            "how stale the library a summary sees may be, not how fast the "
+            "summarizer is called: with adaptive limits the summarizer's "
+            "endpoint pool still decides how many of them run on the server."
+        ),
+    )
     lifelong_iterations: int = Field(
         default=1,
         ge=1,
