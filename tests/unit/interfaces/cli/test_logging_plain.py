@@ -135,4 +135,5 @@ def test_logs_go_to_stderr_so_stdout_stays_command_output(monkeypatch):
 
     monkeypatch.setattr(logging_setup, "logs_to_terminal", lambda: False)
     handler = logging_setup._handler()
-    assert handler.stream is sys.stderr
+    # Written from a thread of its own, to stderr.
+    assert handler.target.stream is sys.stderr

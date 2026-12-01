@@ -59,6 +59,7 @@ from hackagent.interfaces.palette import (
 )
 from hackagent.core.logging import (
     CAMPAIGN_LOGGER,
+    BackgroundHandler,
     CLIENT_RETRY_LOGGERS,
     LEVEL_WIDTH,
     PlainFormatter,
@@ -292,9 +293,12 @@ def _handler(level: int = logging.NOTSET) -> logging.Handler:
     if logs_to_terminal():
         handler: logging.Handler = LogLineHandler(Console(stderr=True))
     else:
-        # A file or a pipe: one plain line per record, as vLLM writes.
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(PlainFormatter())
+        # A file or a pipe: one plain line per record, as vLLM writes, from a
+        # thread of its own, since a log file is often on a network
+        # filesystem and the campaign's event loop logs.
+        stream = logging.StreamHandler(sys.stderr)
+        stream.setFormatter(PlainFormatter())
+        handler = BackgroundHandler(stream)
     handler.setLevel(level)
     handler.hackagent_cli = True  # type: ignore[attr-defined]
     return handler

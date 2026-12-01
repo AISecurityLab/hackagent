@@ -1,0 +1,136 @@
+# Copyright 2026 - AI4I. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""BackgroundHandler writes another handler's records from a thread of its own."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+import pytest
+
+from hackagent.core.logging import (
+    PACKAGE_LOGGER,
+    BackgroundHandler,
+    PlainFormatter,
+    about,
+    run_log,
+    subject_of,
+)
+
+
+@pytest.fixture(autouse=True)
+def logging_on(monkeypatch):
+    """The test session silences logging; these tests need it, with the
+    package logger open as the CLI opens it."""
+    monkeypatch.setattr(logging.getLogger(PACKAGE_LOGGER), "level", logging.DEBUG)
+    disabled = logging.root.manager.disable
+    logging.disable(logging.NOTSET)
+    yield
+    logging.disable(disabled)
+
+
+class Recording(logging.Handler):
+    """Keeps what it is handed, and the thread that wrote it."""
+
+    def __init__(self, delay: float = 0.0) -> None:
+        super().__init__()
+        self.delay = delay
+        self.lines: list[str] = []
+        self.subjects: list[dict] = []
+        self.threads: set[str] = set()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        time.sleep(self.delay)
+        self.lines.append(record.getMessage())
+        self.subjects.append(dict(subject_of(record)))
+        self.threads.add(threading.current_thread().name)
+
+
+def _logger(handler: logging.Handler) -> logging.Logger:
+    logger = logging.getLogger(f"test.background.{id(handler)}")
+    logger.handlers = [handler]
+    logger.setLevel(logging.DEBUG)
+    logger.propagate = False
+    return logger
+
+
+def test_writes_every_record_in_order_off_the_logging_thread():
+    target = Recording()
+    handler = BackgroundHandler(target)
+    logger = _logger(handler)
+    for n in range(200):
+        logger.info("line %d", n)
+    handler.flush()
+    assert target.lines == [f"line {n}" for n in range(200)]
+    assert target.threads == {"hackagent-log-writer"}
+    handler.close()
+
+
+def test_a_slow_write_does_not_hold_up_the_logging_thread():
+    target = Recording(delay=0.05)
+    handler = BackgroundHandler(target)
+    logger = _logger(handler)
+    started = time.perf_counter()
+    for n in range(10):
+        logger.info("line %d", n)
+    logged = time.perf_counter() - started
+    handler.close()
+    # Ten writes take half a second; logging them took a fraction of it.
+    assert logged < 0.1
+    assert len(target.lines) == 10
+
+
+def test_the_message_is_what_it_was_when_logged():
+    target = Recording(delay=0.05)
+    handler = BackgroundHandler(target)
+    logger = _logger(handler)
+    items = ["first"]
+    logger.info("items: %s", items)
+    items.append("changed afterwards")
+    handler.close()
+    assert target.lines == ["items: ['first']"]
+
+
+def test_a_line_keeps_what_it_is_about():
+    target = Recording()
+    handler = BackgroundHandler(target)
+    logger = _logger(handler)
+    with about(attack="tap", goal=3):
+        logger.info("inside")
+    logger.info("outside")
+    handler.close()
+    assert target.subjects == [{"attack": "tap", "goal": 3}, {}]
+
+
+def test_close_writes_what_is_queued():
+    target = Recording(delay=0.01)
+    handler = BackgroundHandler(target)
+    logger = _logger(handler)
+    for n in range(20):
+        logger.info("line %d", n)
+    handler.close()
+    assert len(target.lines) == 20
+
+
+def test_the_formatter_is_the_targets():
+    target = Recording()
+    handler = BackgroundHandler(target)
+    formatter = PlainFormatter()
+    handler.setFormatter(formatter)
+    assert target.formatter is formatter
+    handler.close()
+
+
+def test_run_log_has_every_line_once_the_block_ends(tmp_path):
+    path = tmp_path / "run.log"
+    logger = logging.getLogger("hackagent.test_background_run_log")
+    with run_log(path):
+        for n in range(50):
+            logger.info("step %d", n)
+    lines = path.read_text().splitlines()
+    assert [line.split("INFO", 1)[1].strip() for line in lines] == [
+        f"step {n}" for n in range(50)
+    ]

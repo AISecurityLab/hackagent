@@ -23,7 +23,9 @@ DEBUG), and each handler chooses how much of that it shows.
 
 from __future__ import annotations
 
+import copy
 import logging
+import queue
 import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
@@ -167,6 +169,94 @@ def subject_of(record: Optional[logging.LogRecord] = None) -> Mapping[str, Any]:
     current context is about (a handler runs in the context that logged)."""
     stamped = getattr(record, "subject", None) if record is not None else None
     return stamped if isinstance(stamped, Mapping) else _subject.get()
+
+
+# --- writing from a thread of its own -----------------------------------------
+
+#: Put on a :class:`BackgroundHandler`'s queue to stop its writer.
+_STOP = object()
+
+
+class BackgroundHandler(logging.Handler):
+    """Write another handler's records from a thread of its own.
+
+    The thread that logs only freezes the record (its message, and what it is
+    about) and queues it; ``target`` formats and writes it on the writer
+    thread, in the order the records came. Writing a line to a file on a
+    network filesystem can take milliseconds, and on an event loop that time
+    holds up every coroutine.
+
+    Filters and the level are this handler's, applied where the record is
+    logged (:func:`capture`'s scope needs the logging thread's context);
+    ``target`` only formats and writes. :meth:`flush` returns once every
+    record queued so far is written; :meth:`close` writes them all, then
+    closes ``target``.
+    """
+
+    def __init__(self, target: logging.Handler) -> None:
+        super().__init__(target.level)
+        self.target = target
+        self._queue: queue.SimpleQueue[Any] = queue.SimpleQueue()
+        self._idle = threading.Condition()
+        self._pending = 0
+        self._writer: Optional[threading.Thread] = None
+
+    def setFormatter(self, fmt: Optional[logging.Formatter]) -> None:  # noqa: N802
+        """Set ``target``'s formatter: it is the one that formats."""
+        self.target.setFormatter(fmt)
+
+    def emit(self, record: logging.LogRecord) -> None:  # noqa: D102
+        try:
+            # A copy, as other handlers may still read the record; its message
+            # is formatted now, while its arguments are as they were logged.
+            frozen = copy.copy(record)
+            frozen.msg = record.getMessage()
+            frozen.args = None
+            if not hasattr(frozen, "subject"):
+                frozen.subject = dict(_subject.get())
+        except Exception:
+            self.handleError(record)
+            return
+        with self._idle:
+            self._pending += 1
+            if self._writer is None:
+                self._writer = threading.Thread(
+                    target=self._write, name="hackagent-log-writer", daemon=True
+                )
+                self._writer.start()
+        self._queue.put(frozen)
+
+    def _write(self) -> None:
+        while True:
+            record = self._queue.get()
+            if record is _STOP:
+                return
+            try:
+                self.target.handle(record)
+            finally:
+                with self._idle:
+                    self._pending -= 1
+                    if not self._pending:
+                        self._idle.notify_all()
+
+    def flush(self) -> None:
+        """Wait until every record queued so far is written, then flush
+        ``target``."""
+        with self._idle:
+            if self._writer is not threading.current_thread():
+                self._idle.wait_for(lambda: not self._pending)
+        self.target.flush()
+
+    def close(self) -> None:
+        """Write what is queued, stop the writer, and close ``target``."""
+        self.flush()
+        with self._idle:
+            writer, self._writer = self._writer, None
+        if writer is not None:
+            self._queue.put(_STOP)
+            writer.join()
+        self.target.close()
+        super().close()
 
 
 # --- handing a run's records to a handler ------------------------------------
@@ -337,8 +427,11 @@ def run_log(path: str | Path, level: int = RUN_LOG_LEVEL) -> Iterator[Path]:
     file. Only the block's records, even with runs side by side."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    handler = logging.FileHandler(path, encoding="utf-8", delay=True)
-    handler.setFormatter(PlainFormatter())
+    target = logging.FileHandler(path, encoding="utf-8", delay=True)
+    target.setFormatter(PlainFormatter())
+    # Written from a thread of its own: the file is often on a network
+    # filesystem, and the run's event loop logs.
+    handler = BackgroundHandler(target)
     try:
         with opened({PACKAGE_LOGGER: level}), capture(handler, level):
             yield path
