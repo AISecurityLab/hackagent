@@ -11,6 +11,7 @@ only the one the account points at, and says which one it is showing.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -25,9 +26,34 @@ from hackagent.interfaces.tui.views.results import ResultsTab
 from hackagent.storage.local import LocalBackend
 
 
+#: The databases already written, and the lock that writes them.
+_WRITTEN: set[str] = set()
+_WRITING = threading.Lock()
+
+
 def _session(db_path: str, *, campaign: str = "") -> HackAgent:
-    """A session over a throwaway database, holding one campaign or none."""
-    store = LocalBackend(db_path=db_path)
+    """A session over a throwaway database, holding one campaign or none.
+
+    The tab opens a store on every read, on a thread of its own, and the read
+    it starts on mount can overlap the test's own. So the database is written
+    once, by whichever read comes first, and every later open only reads it:
+    two threads writing one new SQLite file at once can fail on Windows.
+    """
+    with _WRITING:
+        store = LocalBackend(db_path=db_path)
+        if db_path not in _WRITTEN:
+            _write(store, campaign)
+            _WRITTEN.add(db_path)
+    return HackAgent(
+        Settings.resolve(
+            backend="local", db_path=db_path, env={}, config_path="/nonexistent"
+        ),
+        backend=store,
+    )
+
+
+def _write(store: LocalBackend, campaign: str) -> None:
+    """One campaign with one jailbroken goal, or nothing."""
     if campaign:
         agent = store.create_or_update_agent(
             "target",
@@ -49,12 +75,6 @@ def _session(db_path: str, *, campaign: str = "") -> HackAgent:
         store.update_result(
             result.id, evaluation_status=EvalStatus.SUCCESSFUL_JAILBREAK.value
         )
-    return HackAgent(
-        Settings.resolve(
-            backend="local", db_path=db_path, env={}, config_path="/nonexistent"
-        ),
-        backend=store,
-    )
 
 
 @pytest.fixture
@@ -130,7 +150,8 @@ async def test_the_account_is_read_when_that_is_where_the_runs_are(
 
     labels, hint = await _shown(tab)
 
-    assert any("in the cloud" in label for label in labels)
+    # The hint names the store shown, and any that could not be read.
+    assert any("in the cloud" in label for label in labels), hint
     assert "the account" in hint
 
 

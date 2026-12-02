@@ -514,7 +514,14 @@ class TestWelcomeDestinations:
             app.screen.dismiss = chosen.append
             listing.highlighted = rag + 1
             listing.action_select()
-            await pilot.pause()
+            # The choice bubbles from the list up to the screen a hop at a
+            # time. Wait for it to land rather than for one idle check, which
+            # on Windows (whose process clock moves in 15 ms steps) can pass
+            # before it has.
+            for _ in range(100):
+                await pilot.pause()
+                if chosen:
+                    break
             assert chosen == [path]
 
     @pytest.mark.asyncio
