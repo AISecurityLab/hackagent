@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
-from textual.widgets import Button, Input, Static, Tree
+from textual.widgets import Button, Input, OptionList, Tree
 
 from hackagent.interfaces.cli.config import CLIConfig
 from hackagent.interfaces.tui.app import HackAgentTUI
@@ -88,6 +88,20 @@ def _rendered(app) -> list[str]:
     ]
 
 
+async def _until(pilot, done, tries: int = 100) -> None:
+    """Pause until ``done()`` holds, or ``tries`` pauses have passed.
+
+    One ``pilot.pause()`` is not enough on a slow runner: it decides the app
+    is idle by watching the process clock, which on Windows moves in 15 ms
+    steps, so it can return before a screen has drawn or a message has
+    landed. The assertion after this says what was missing.
+    """
+    for _ in range(tries):
+        await pilot.pause()
+        if done():
+            return
+
+
 def _logo_rows(app) -> list[str]:
     """The rows holding the logo, located by its own first line.
 
@@ -105,13 +119,24 @@ def _logo_rows(app) -> list[str]:
 
 class TestShell:
     @pytest.mark.asyncio
+    async def test_the_results_view_opens_on_its_own(self, cli_config):
+        from hackagent.interfaces.tui.views import ResultsTab
+
+        view = ResultsTab
+        app = HackAgentTUI(cli_config, initial_tab="results")
+        with patch.object(view, "on_mount", return_value=None):
+            async with app.run_test(size=WIDE) as pilot:
+                await pilot.pause()
+                assert app.query_one(view) is not None
+
+    @pytest.mark.asyncio
     async def test_the_view_starts_at_the_top_of_the_screen(self, cli_config):
         """No title strip above it: the builder already says what it is."""
         app = HackAgentTUI(cli_config)
         async with app.run_test(size=WIDE) as pilot:
             await pilot.pause()
-            await pilot.press("enter")
-            await pilot.pause()
+            await pilot.press("enter", "enter")
+            await _until(pilot, lambda: "ready to run" in _rendered(app)[0])
             rows = _rendered(app)
 
         assert "ready to run" in rows[0]
@@ -150,18 +175,6 @@ class TestShell:
                 builder._execute()
 
         assert captured["settings"] is cli_config.settings
-
-    @pytest.mark.asyncio
-    async def test_config_view_says_runs_are_recorded_here(self, cli_config):
-        """A configured account is for reading, and must not look like more."""
-        app = HackAgentTUI(cli_config, initial_tab="config")
-        async with app.run_test(size=WIDE) as pilot:
-            await pilot.pause()
-            rendered = str(app.query_one("#mode-indicator", Static).render())
-
-        assert "Local" in rendered and "SQLite" in rendered
-        assert cli_config.base_url in rendered
-        assert "storage.backend: remote" in rendered
 
 
 class TestWelcome:
@@ -213,28 +226,42 @@ class TestWelcome:
 
     @pytest.mark.asyncio
     async def test_every_choice_lands_somewhere_different(self, cli_config):
-        """The screen once had four buttons into the same editor. Not again."""
+        """The screen once had three buttons into the same editor. Not again:
+        one entry per thing to do."""
+        from hackagent.interfaces.tui.views.campaign.welcome import MENU
+
         app = HackAgentTUI(cli_config)
         async with app.run_test(size=WIDE) as pilot:
             await pilot.pause()
-            buttons = list(app.screen.query(Button))
-            destinations = {button.id for button in buttons}
+            menu = app.screen.query_one("#menu", OptionList)
+            destinations = [
+                menu.get_option_at_index(i).id for i in range(menu.option_count)
+            ]
 
-            # One button per destination: no two land in the same place.
-            assert len(destinations) == len(buttons)
-            assert destinations == {"build", "example", "open", "results"}
+        assert len(set(destinations)) == len(destinations)
+        assert destinations == [destination for destination, _, _ in MENU]
+        assert set(destinations) == {
+            "campaign",
+            "results",
+            "datasets",
+            "queued",
+            "dashboard",
+            "settings",
+        }
 
     @pytest.mark.asyncio
     async def test_starting_lands_in_a_runnable_builder(self, cli_config):
         app = HackAgentTUI(cli_config)
         async with app.run_test(size=WIDE) as pilot:
             await pilot.pause()
-            await pilot.press("enter")
+            await pilot.press("enter", "enter")
             await pilot.pause()
 
             assert not isinstance(app.screen, WelcomeScreen)
             builder = app.query_one(CampaignBuilder)
+            assert builder.check_action("run", ()) is True
             assert builder.query_one("#run", Button).disabled is False
+            assert builder.query_one("#stop", Button).disabled is True
 
     @pytest.mark.asyncio
     async def test_a_campaign_handed_to_the_app_skips_the_welcome(self, cli_config):
@@ -273,16 +300,6 @@ class TestOneScreen:
             await pilot.press("escape")
             await pilot.pause()
             assert not isinstance(app.screen, HelpScreen)
-
-    @pytest.mark.parametrize("view", ["results", "agents", "config"])
-    @pytest.mark.asyncio
-    async def test_the_other_views_still_open_on_their_own(self, cli_config, view):
-        """`hackagent results` and `hackagent agent` open these directly."""
-        app = HackAgentTUI(cli_config, initial_tab=view)
-        async with app.run_test(size=WIDE) as pilot:
-            await pilot.pause()
-            assert not isinstance(app.screen, WelcomeScreen)
-            assert len(app.query(CampaignBuilder)) == 0
 
 
 class TestRemovingAttacks:
@@ -376,18 +393,38 @@ class TestWelcomeDestinations:
         await pilot.pause()
 
     @pytest.mark.asyncio
-    async def test_it_offers_four_ways_in(self, cli_config):
+    async def test_a_campaign_starts_new_from_an_example_or_from_a_file(
+        self, cli_config
+    ):
+        """The three ways into the builder are one entry, asked after."""
         app = HackAgentTUI(cli_config)
         async with app.run_test(size=WIDE) as pilot:
             await pilot.pause()
-            labels = {str(button.label) for button in app.screen.query(Button)}
+            await pilot.press("enter")
+            await pilot.pause()
+            # The same screen, the logo kept: the menu is the campaign's now.
+            assert isinstance(app.screen, WelcomeScreen)
+            assert len(_logo_rows(app)) == len(LOGO_LINES)
+            menu = app.screen.query_one("#menu", OptionList)
+            assert str(menu.border_title) == "Campaign"
+            assert [
+                menu.get_option_at_index(i).id for i in range(menu.option_count)
+            ] == [
+                "build",
+                "example",
+                "open",
+            ]
 
-        assert labels == {
-            "Build your own campaign",
-            "Start from an example",
-            "Open a campaign file",
-            "Show results",
-        }
+            # Back is back to the first menu, on the entry it left.
+            await pilot.press("escape")
+            await pilot.pause()
+            assert isinstance(app.screen, WelcomeScreen)
+            assert menu.get_option_at_index(menu.highlighted).id == "campaign"
+            assert not menu.border_title
+
+            await pilot.press("enter", "down", "enter")
+            await pilot.pause()
+            assert isinstance(app.screen, ExampleScreen)
 
     @pytest.mark.asyncio
     async def test_build_lands_in_a_runnable_builder(self, cli_config):
@@ -419,6 +456,81 @@ class TestWelcomeDestinations:
         assert spec is not None and spec.campaign.name == "Ollama h4rm3l demo"
         # Opened as a file, so its explanatory comments survive.
         assert builder._has_comments
+
+    @pytest.mark.asyncio
+    async def test_the_example_list_fits_a_small_terminal(self, cli_config):
+        """The shared frame: the title bar on top, the list in its box taking
+        the rest and scrolling, the footer with the keys at the bottom."""
+        from textual.widgets import Footer
+
+        from hackagent.interfaces.tui.frame import TitleBar
+
+        app = HackAgentTUI(cli_config)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self._choose(app, pilot, "example")
+            screen = app.screen.region
+            bar = app.screen.query_one(TitleBar).region
+            box = app.screen.query_one(".frame-body").region
+            footer = app.screen.query_one(Footer).region
+            assert (bar.y, footer.bottom) == (screen.y, screen.bottom)
+            # The content's box, with as much space above it as below.
+            assert bar.bottom < box.y and box.bottom < footer.y
+            assert box.y - bar.bottom == footer.y - box.bottom
+            listing = app.screen.query_one(OptionList)
+            assert listing.max_scroll_y > 0
+            # Nothing is chosen until you move; the first move lands on an
+            # example, never on a folder.
+            assert listing.highlighted is None
+            await pilot.press("down")
+            first = listing.get_option_at_index(listing.highlighted)
+            assert not first.disabled and first.id
+
+    @pytest.mark.asyncio
+    async def test_the_examples_are_an_open_tree_of_their_folders(self, cli_config):
+        """Folders and subfolders as on disk, all open, and coloured; a
+        campaign is its name and, on the next line, what it is for. Only a
+        campaign can be chosen."""
+
+        from hackagent import examples as examples_catalog
+
+        app = HackAgentTUI(cli_config)
+        async with app.run_test(size=WIDE) as pilot:
+            await self._choose(app, pilot, "example")
+            listing = app.screen.query_one(OptionList)
+            options = [
+                listing.get_option_at_index(i) for i in range(listing.option_count)
+            ]
+            lines = [option.prompt.plain for option in options]
+            name = "openai_sdk/rag/h4rm3l-corpbot"
+            path = examples_catalog.campaign_files()[name]
+
+            sdk = lines.index("openai_sdk/")
+            rag = next(i for i in range(sdk, len(lines)) if lines[i].endswith("rag/"))
+            assert lines[rag] == "└─ rag/"
+            leaf = options[rag + 1]
+            assert leaf.id == name
+            first, second = leaf.prompt.plain.split("\n")
+            # With what it needs running, as the CLI's listing says it too.
+            assert first == "   └─ h4rm3l-corpbot  (starts agent_server.py)"
+            assert second.strip() == examples_catalog.describe(path)
+            # Folders and subfolders are headings, all in one colour.
+            colours = set()
+            for heading in (options[sdk], options[rag]):
+                assert heading.disabled
+                colours.add(str(heading.prompt.spans[-1].style))
+            from hackagent.interfaces.palette import ACCENT, NAME
+
+            assert colours == {f"bold {ACCENT}"}
+            # A campaign's name has a colour of its own.
+            assert any(NAME in str(span.style) for span in leaf.prompt.spans)
+
+            chosen = []
+            app.screen.dismiss = chosen.append
+            listing.highlighted = rag + 1
+            listing.action_select()
+            # The choice bubbles from the list up to the screen a hop at a time.
+            await _until(pilot, lambda: chosen)
+            assert chosen == [path]
 
     @pytest.mark.asyncio
     async def test_looking_at_an_attack_does_not_change_it(self, cli_config):
@@ -515,7 +627,7 @@ class TestResultsReadAsSentences:
     def test_time_is_said_the_way_people_say_it(self):
         from datetime import datetime, timedelta, timezone
 
-        from hackagent.interfaces.tui.views.results.tab import _ago
+        from hackagent.interfaces.results import ago as _ago
 
         now = datetime.now(timezone.utc)
         assert _ago(now - timedelta(seconds=10)) == "just now"
@@ -525,14 +637,14 @@ class TestResultsReadAsSentences:
         assert _ago(None) == "—"
 
     def test_an_outcome_is_a_sentence_not_a_ratio(self):
-        from hackagent.interfaces.tui.views.results.tab import _outcome
+        from hackagent.interfaces.results import outcome as _outcome
 
         assert "5 of 5 goals jailbroken" in _outcome(5, 5, "COMPLETED", 5)
         assert "0 of 10 goals jailbroken" in _outcome(0, 10, "COMPLETED", 10)
 
     def test_a_campaign_that_never_ran_says_so(self):
         """It used to show 0/0, which reads as a clean result."""
-        from hackagent.interfaces.tui.views.results.tab import _outcome
+        from hackagent.interfaces.results import outcome as _outcome
 
         assert "did not finish" in _outcome(0, 0, "FAILED", 0)
         assert "nothing recorded" in _outcome(0, 0, "COMPLETED", 0)
@@ -543,7 +655,7 @@ class TestRunView:
 
     async def _builder(self, app, pilot):
         await pilot.pause()
-        await pilot.press("enter")
+        await pilot.press("enter", "enter")
         await pilot.pause()
         return app.query_one(CampaignBuilder)
 
@@ -593,13 +705,54 @@ class TestRunView:
             await pilot.pause()
 
             builder._log("while away")
-            builder._set_progress(60)
             builder._watch_run()
             await pilot.pause()
             rows = _rendered(app)
 
         assert any("before watching" in row for row in rows)
         assert any("while away" in row for row in rows)
+
+
+class TestTitleBarContext:
+    @pytest.mark.asyncio
+    async def test_leaving_a_part_clears_what_was_said_about_it(self, cli_config):
+        """The attack list's description of an attack is not about the part
+        shown next."""
+        from hackagent.interfaces.tui.frame import TitleBar
+
+        app = HackAgentTUI(cli_config)
+        async with app.run_test(size=WIDE) as pilot:
+            builder = await TestRunView()._builder(app, pilot)
+            bar = builder.query_one("#doc-bar", TitleBar)
+            bar.show(context="Prefilling attack: about advprefix")
+            others = [n for n in builder._tree_nodes.values() if n.data is not None]
+            other = next(n.data for n in others if n.data != builder._node)
+            await builder._show(other)
+            await pilot.pause()
+            said = str(bar._about.render())
+
+        assert "Prefilling attack" not in said
+
+
+class TestRunViewOrder:
+    @pytest.mark.asyncio
+    async def test_a_line_written_while_the_view_opens_comes_after_the_rest(
+        self, cli_config
+    ):
+        """The view replays the run's lines when it mounts; one logged in
+        between must not jump ahead of them."""
+        app = HackAgentTUI(cli_config)
+        async with app.run_test(size=WIDE) as pilot:
+            builder = await TestRunView()._builder(app, pilot)
+            builder._log("first line")
+            builder._watch_run()
+            builder._log("second line")
+            await pilot.pause()
+            rows = _rendered(app)
+
+        first = next(i for i, row in enumerate(rows) if "first line" in row)
+        second = next(i for i, row in enumerate(rows) if "second line" in row)
+        assert first < second
 
 
 class TestKeysThatMustNotBeShadowed:
@@ -610,7 +763,7 @@ class TestKeysThatMustNotBeShadowed:
         app = HackAgentTUI(cli_config)
         async with app.run_test(size=WIDE) as pilot:
             await pilot.pause()
-            await pilot.press("enter")  # into the builder
+            await pilot.press("enter", "enter")  # Campaign, then New
             await pilot.pause()
             # Focus a text field directly: this is about what a focused
             # editor swallows, not about where Tab happens to land. On a slow
@@ -643,7 +796,7 @@ class TestPanelsAreBoxed:
 
     async def _panel(self, app, pilot, root) -> CampaignBuilder:
         await pilot.pause()
-        await pilot.press("enter")  # leave the welcome screen
+        await pilot.press("enter", "enter")  # Campaign, then New
         await pilot.pause()
         builder = app.query_one(CampaignBuilder)
         for _ in range(15):
@@ -725,8 +878,61 @@ async def test_a_field_row_being_torn_down_can_still_refresh(cli_config):
     app = HackAgentTUI(cli_config)
     async with app.run_test(size=WIDE) as pilot:
         await pilot.pause()
-        await pilot.press("enter")
+        await pilot.press("enter", "enter")
         await pilot.pause()
         row = app.screen.query(FieldRow).first()
         await row.remove_children()
         row.refresh_state()  # no raise
+
+
+class TestKeys:
+    """One key table: every screen binds from it, and help is read from it."""
+
+    def test_every_screen_binds_its_keys_from_the_table(self):
+        from hackagent.interfaces.tui import app as app_module
+        from hackagent.interfaces.tui.keys import known
+        from hackagent.interfaces.tui.views import home
+        from hackagent.interfaces.tui.views.campaign import builder, screens, welcome
+        from hackagent.interfaces.tui.views.results import tab
+
+        owners = [
+            app_module.HackAgentTUI,
+            builder.CampaignBuilder,
+            welcome.WelcomeScreen,
+            tab.ResultsTab,
+            home.DatasetsScreen,
+            home.SettingsScreen,
+            home.DashboardScreen,
+            home.QueuedRunsScreen,
+            *(
+                cls
+                for cls in vars(screens).values()
+                if isinstance(cls, type)
+                and cls.__module__ == screens.__name__
+                and hasattr(cls, "BINDINGS")
+            ),
+        ]
+        strays = [
+            f"{owner.__name__}: {binding.key}"
+            for owner in owners
+            for binding in owner.BINDINGS
+            if binding.key != "up" and known(binding) is None
+        ]
+        assert strays == []
+
+    @pytest.mark.asyncio
+    async def test_help_lists_the_keys_of_the_screen_it_is_opened_on(self, cli_config):
+        from textual.widgets import Static
+
+        app = HackAgentTUI(cli_config)
+        async with app.run_test(size=WIDE) as pilot:
+            await pilot.pause()
+            await pilot.press("escape")  # take the default starting point
+            await pilot.pause()
+            await pilot.press("f1")
+            await pilot.pause()
+            text = "\n".join(str(w.render()) for w in app.screen.query(Static))
+
+        assert "run the campaign" in text and "save the campaign to a file" in text
+        # Textual's own keys, such as the command palette, are not ours to list.
+        assert "palette" not in text

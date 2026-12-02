@@ -35,6 +35,12 @@ Parameters and role model names, as recorded with the run.
 class ResolvedCampaign()
 ```
 
+Everything a campaign spec describes, built and ready to run.
+
+Produced by :func:`resolve_campaign`: the loaded goals, the target, the
+judge panel and the constructed attacks. `probes` holds one reachability
+check per distinct model, which preflight runs before any attack.
+
 #### probes
 
 One reachability check per distinct model, for preflight.
@@ -42,19 +48,28 @@ One reachability check per distinct model, for preflight.
 #### resolve\_campaign
 
 ```python
-def resolve_campaign(
-        spec: CampaignSpec,
-        *,
-        build: ModelBuilder = build_model,
-        load: GoalLoader = load_goals,
-        build_embed: EmbedderBuilder = build_embedder,
-        settings: Optional[Settings] = None) -> ResolvedCampaign
+def resolve_campaign(spec: CampaignSpec,
+                     *,
+                     build: ModelBuilder = build_model,
+                     load: GoalLoader = load_goals,
+                     build_embed: EmbedderBuilder = build_embedder,
+                     settings: Optional[Settings] = None) -> ResolvedCampaign
 ```
 
 Instantiate everything `spec` describes.
 
 Gateway credentials come from `settings`, resolved once if omitted.
 An explicit model connection `api_key` takes precedence.
+
+#### ready\_line
+
+```python
+def ready_line(resolved: ResolvedCampaign) -> str
+```
+
+What resolving found, in a sentence: ``1 model ready · 1 attack: stac
+· 0 judges · guardrails off · classifier off · escalate off``. The run
+logs it, and `hackagent campaign validate` prints it.
 
 #### resolve\_attack
 

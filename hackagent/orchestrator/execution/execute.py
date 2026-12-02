@@ -18,10 +18,8 @@ campaign with remote storage.
 from __future__ import annotations
 
 import asyncio
-import os
 import signal
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from types import FrameType
@@ -29,7 +27,13 @@ from typing import Any, Literal, Optional
 from uuid import UUID
 
 from hackagent.core.async_utils import run_coroutine_blocking
-from hackagent.core.credentials import env_reference, reference_name, resolve_api_key
+from hackagent.core.credentials import (
+    current_environment,
+    env_reference,
+    reference_name,
+    resolve_api_key,
+    run_environment,
+)
 from hackagent.core.logging import get_logger
 from hackagent.core.settings import (
     Settings,
@@ -53,7 +57,6 @@ from hackagent.orchestrator.campaign.resolve import (
 from hackagent.orchestrator.campaign.results import CampaignResult
 from hackagent.orchestrator.campaign.runner import (
     CampaignCancelled,
-    EventCallback,
     arun_campaign,
 )
 from hackagent.orchestrator.campaign.spec import CampaignSpec, StorageSpec
@@ -104,7 +107,6 @@ def execute_run(
     gateway_key: str,
     claimed_by: str,
     env: Optional[Mapping[str, str]] = None,
-    on_event: Optional[EventCallback] = None,
     claim: Optional[ClaimResult] = None,
     interrupted_as: tuple[Status, str] = CANCELLED_ON_INTERRUPT,
     build: ModelBuilder = build_model,
@@ -118,7 +120,9 @@ def execute_run(
     ``store`` is authenticated with the key this executor runs with, such as
     the user's API key or a run token. ``gateway_key`` is the key gateway
     models use, and ``env`` the secret values the campaign reads; both are
-    set in the environment for the duration of the run only. A
+    readable as ``${VARIABLE}`` references for the duration of the run
+    only, in its own context: ``os.environ`` is not changed, so concurrent
+    runs cannot see or undo each other's. A
     ``KeyboardInterrupt`` finishes the run with ``interrupted_as`` and is
     then passed on. ``check`` is given the campaign before any model is built
     and returns why this executor won't run it, or None; a run it refuses
@@ -159,7 +163,6 @@ def execute_run(
             base_url=base_url,
             gateway_key=gateway_key,
             env=env,
-            on_event=on_event,
             build=build,
             load=load,
             interrupted_as=interrupted_as,
@@ -180,7 +183,6 @@ def execute_run(
 def execute_spec(
     spec: CampaignSpec,
     *,
-    on_event: Optional[EventCallback] = None,
     build: ModelBuilder = build_model,
     load: GoalLoader = load_goals,
     settings: Optional[Settings] = None,
@@ -202,7 +204,6 @@ def execute_spec(
                 base_url,
                 api_key,
                 settings,
-                on_event=on_event,
                 build=build,
                 load=load,
             )
@@ -214,7 +215,6 @@ def execute_spec(
 async def arun_remote_campaign(
     spec: CampaignSpec,
     *,
-    on_event: Optional[EventCallback] = None,
     build: ModelBuilder = build_model,
     load: GoalLoader = load_goals,
     calibration: CalibrationLoader = load_calibration,
@@ -236,7 +236,6 @@ async def arun_remote_campaign(
             base_url,
             api_key,
             settings,
-            on_event=on_event,
             build=build,
             load=load,
             calibration=calibration,
@@ -246,7 +245,7 @@ async def arun_remote_campaign(
         result: Optional[CampaignResult] = None
         error: Optional[BaseException] = None
         try:
-            with _environment(execution.environment):
+            with run_environment(execution.environment):
                 try:
                     result = await execution.campaign()
                 except (Exception, asyncio.CancelledError) as exc:
@@ -370,7 +369,6 @@ class _Execution:
         base_url: str,
         gateway_key: str,
         env: Optional[Mapping[str, str]],
-        on_event: Optional[EventCallback],
         build: ModelBuilder,
         load: GoalLoader,
         calibration: CalibrationLoader = load_calibration,
@@ -389,7 +387,6 @@ class _Execution:
             partial(adopted.send_run_events, adopted.run_id),
             secrets=_secrets(self.spec, self.environment, adopted),
         )
-        self.on_event = on_event
         self.build = build
         self.load = load
         self.calibration = calibration
@@ -419,7 +416,6 @@ class _Execution:
                 arun_campaign(
                     self.spec,
                     store=self.adopted,
-                    on_event=self._on_event,
                     build=self.credits.wrap(self.build),
                     load=self.load,
                     calibration=self.calibration,
@@ -438,12 +434,6 @@ class _Execution:
             self.credits.on_trip = stop
             with self.heartbeat:
                 return await task
-
-    def _on_event(self, event: str, **payload: Any) -> None:
-        """Relay ``event``, then hand it to the caller's listener."""
-        self.activity.on_event(event, **payload)
-        if self.on_event is not None:
-            self.on_event(event, **payload)
 
     def settle(
         self, result: Optional[CampaignResult], error: Optional[BaseException]
@@ -493,7 +483,7 @@ def _secrets(
         values.append(key)
         name = reference_name(key)
         if name is not None:
-            values.append(environment.get(name) or os.environ.get(name))
+            values.append(environment.get(name) or current_environment().get(name))
     return values
 
 
@@ -501,7 +491,7 @@ def _execute(execution: _Execution) -> ExecutionOutcome:
     result: Optional[CampaignResult] = None
     error: Optional[BaseException] = None
     try:
-        with _environment(execution.environment):
+        with run_environment(execution.environment):
             try:
                 result = run_coroutine_blocking(execution.campaign)
             except (Exception, asyncio.CancelledError) as exc:
@@ -663,21 +653,6 @@ class _HeldSignals:
                 handler(signum, None)
             elif handler == signal.SIG_DFL:
                 signal.raise_signal(signum)
-
-
-@contextmanager
-def _environment(values: Mapping[str, str]) -> Iterator[None]:
-    """Set ``values`` in ``os.environ``, then put back what was there."""
-    previous = {name: os.environ.get(name) for name in values}
-    try:
-        os.environ.update(values)
-        yield
-    finally:
-        for name, value in previous.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
 
 
 __all__ = [

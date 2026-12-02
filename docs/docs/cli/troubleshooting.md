@@ -38,17 +38,16 @@ settings are read before the command runs.
 | `Configuration Error: Invalid storage backend 'cloud' from …: expected 'local' or 'remote'` | `backend` in the file, `HACKAGENT_BACKEND` or `--backend` has another value. The message names where it came from. | Use `local` or `remote`. |
 | `CA bundle not found: …` | `--ca-bundle`, `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE` or `ca_bundle` names a file that does not exist. | Point it at the PEM file. See [CA bundle](./configuration.md#ca-bundle). |
 | `The server's TLS certificate is not trusted. …` | The API's certificate is signed by a CA outside your trust store, often a private CA or a proxy that intercepts TLS. | Configure a [CA bundle](./configuration.md#ca-bundle) that includes that CA. |
-| `Configuration valid but API connection issue: Status 401` | The API rejected your key. | Check `HACKAGENT_API_KEY` holds a current key. |
-| `Configuration valid but API connection issue: Status 0` | `hackagent config validate` on the local backend, where there is no API to call. | Nothing is wrong. Use `hackagent --backend remote config validate` to test the API. |
+| `✗ The API answered with status 401` (`hackagent doctor`) | The API rejected your key. | Check `HACKAGENT_API_KEY` holds a current key. |
 
 ## Campaign files
 
 | Message | Cause | Fix |
 |---|---|---|
-| `Invalid campaign: Campaign file does not exist: campaign.yaml` | No file name was given and there is no `campaign.yaml` here, or the path is wrong. | Pass the file: `hackagent campaign run my-campaign.yaml`. |
-| `Invalid campaign: … Unknown attack 'flipatack'. Available: …` | An attack name is misspelled or does not exist. | Use a name from the list, or from `hackagent campaign list`. |
-| `Invalid campaign: N validation errors for CampaignSpec` | A field is missing, misspelled or has the wrong type. Each error names the field path, such as `attacks.0`. | Check the field in [Campaign files](./campaign-files/index.md). The [JSON Schema](./running-campaigns.md#find-attacks-and-goals) catches these as you type. |
-| `Invalid campaign: API key: environment variable 'NAME' is missing or empty.` | A model's `api_key` is `"${NAME}"` and that variable is unset. `validate` and `run` both build every model, which reads its key. | Export `NAME` in the shell you run from. |
+| `✗ Campaign file does not exist: campaign.yaml` | No file name was given and there is no `campaign.yaml` here, or the path is wrong. | Pass the file: `hackagent campaign run my-campaign.yaml`. |
+| `✗ attacks.0: Unknown attack 'flipatack'. Available: …` | An attack name is misspelled or does not exist. | Use a name from the list, or from `hackagent campaign list`. |
+| `✗ <field path>: …`, then `✗ N to fix` | A field is missing, misspelled or has the wrong type. Each line names the field's path, such as `attacks.0`, as the terminal UI marks it. | Check the field in [Campaign files](./campaign-files/index.md). The [JSON Schema](./running-campaigns.md#find-attacks-and-goals) catches these as you type. |
+| `✗ campaign rejected: API key: environment variable 'NAME' is missing or empty.` | A model's `api_key` is `"${NAME}"` and that variable is unset. `validate` and `run` both build every model, which reads its key. | Export `NAME` in the shell you run from. |
 | `… No module named 'datasets'` | The campaign uses a Hugging Face dataset and the `hf` extra is not installed. | `pip install 'hackagent[hf]'`. |
 
 `hackagent campaign validate` does not check the storage key, so a file with
@@ -65,7 +64,6 @@ remote storage can validate and still fail to run; see below.
 | `… exited before becoming ready; inspect server logs` | The process given with `--ollama-pid` or a `--…-server-pid` option stopped. | Read that server's logs. |
 | `Error: Invalid value: Ollama and OpenAI-compatible endpoint overrides cannot be combined` | `--ollama-endpoint` was given with `--openai-endpoint`, `--judge-endpoint` or `--attacker-endpoint`. Exits with code 2. | Use one kind per run. |
 | `Configuration Error: Remote campaign storage API key: environment variable 'HACKAGENT_API_KEY' is missing or empty.` | The campaign's `execution.storage.backend` is `remote` and no key is set. | Export `HACKAGENT_API_KEY`, or the variable the storage `api_key` names. |
-| `This campaign uses the HackAgent gateway; set an API key with: hackagent config set --api-key` | A model in the campaign uses the HackAgent gateway, which needs your platform key. `config set` has no `--api-key` option. | Export `HACKAGENT_API_KEY`. |
 | The summary title says `failed` and the exit code is `1` | An attack stopped early (its **Error** column says why), or some attempts failed to generate, reach the target or be judged. `attempt_errors` in the `--json` summary counts those. | Read the **Error** column, then the run's `results.json` and `traces.jsonl` for the failed attempts. |
 
 ## Reading results

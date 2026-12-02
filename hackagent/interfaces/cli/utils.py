@@ -14,16 +14,27 @@ from pathlib import Path
 from typing import Any, Dict
 
 import click
-from rich.console import Console
-from rich.panel import Panel
-from rich.table import Table
-from rich.text import Text
+from rich.markup import escape
 from rich.traceback import Traceback
 
 from hackagent import ApiError, HackAgentError
 from hackagent.core.settings import tls_error_hint
+from hackagent.interfaces.palette import console as themed
 
-console = Console()
+console = themed()
+#: Where warnings and failures go, so that ``--json`` output on stdout stays
+#: parseable whatever happens.
+errors = themed(stderr=True)
+
+
+class Failed(click.ClickException):
+    """A command that failed, said as every failure is: ``✗ what went
+    wrong``, in the palette's colour, rather than Click's ``Error:``."""
+
+    def show(self, file=None) -> None:  # noqa: D102 - Click's own hook
+        themed(stderr=True).print(
+            f"[failed]✗[/failed] {escape(self.format_message())}", soft_wrap=True
+        )
 
 
 def handle_errors(func):
@@ -40,33 +51,24 @@ def handle_errors(func):
             raise
         # ApiError is a HackAgentError, so it is caught first.
         except ApiError as e:
-            console.print(f"[bold red]❌ API Error: {str(e)}")
-            if console._environ.get("HACKAGENT_DEBUG"):
-                console.print(Traceback())
-            raise click.ClickException(str(e))
-        except HackAgentError as e:
-            console.print(f"[bold red]❌ HackAgent Error: {str(e)}")
-            if console._environ.get("HACKAGENT_DEBUG"):
-                console.print(Traceback())
-            raise click.ClickException(str(e))
-        except ValueError as e:
-            console.print(f"[bold red]❌ Configuration Error: {str(e)}")
-            raise click.ClickException(str(e))
-        except FileNotFoundError as e:
-            console.print(f"[bold red]❌ File Not Found: {str(e)}")
-            raise click.ClickException(str(e))
+            _traceback_when_debugging()
+            raise Failed(f"API error: {e}") from e
+        except (HackAgentError, ValueError, FileNotFoundError) as e:
+            _traceback_when_debugging()
+            raise Failed(str(e)) from e
         except Exception as e:
             hint = tls_error_hint(e)
             if hint:
-                console.print(f"[bold red]❌ TLS certificate error: {str(e)}")
-                console.print(f"[yellow]{hint}")
-                raise click.ClickException(f"{e}. {hint}")
-            console.print(f"[bold red]❌ Unexpected error: {str(e)}")
-            if console._environ.get("HACKAGENT_DEBUG"):
-                console.print(Traceback())
-            raise click.ClickException(str(e))
+                raise Failed(f"TLS certificate error: {e}\n{hint}") from e
+            _traceback_when_debugging()
+            raise Failed(f"Unexpected error: {e}") from e
 
     return wrapper
+
+
+def _traceback_when_debugging() -> None:
+    if console._environ.get("HACKAGENT_DEBUG"):
+        errors.print(Traceback())
 
 
 def load_config_file(path: str) -> Dict[str, Any]:
@@ -84,135 +86,42 @@ def load_config_file(path: str) -> Dict[str, Any]:
 
                     return yaml.safe_load(f) or {}
                 except ImportError:
-                    raise click.ClickException(
+                    raise Failed(
                         "PyYAML required for YAML config files. Install with: pip install pyyaml"
                     )
             else:
                 return json.load(f)
     except json.JSONDecodeError as e:
-        raise click.ClickException(f"Invalid JSON in config file {path}: {e}")
+        raise Failed(f"Invalid JSON in config file {path}: {e}")
     except Exception as e:
-        raise click.ClickException(f"Failed to load config file {path}: {e}")
-
-
-def display_results_table(results: Any, title: str = "Results") -> None:
-    """Display results in a formatted table"""
-    if isinstance(results, list):
-        if not results:
-            console.print(f"[yellow]ℹ️ No {title.lower()} found")
-            return
-
-        # Try to create table from list of dicts
-        if results and isinstance(results[0], dict):
-            table = Table(title=title, show_header=True, header_style="bold cyan")
-
-            # Get all unique keys for columns
-            all_keys = set()
-            for item in results:
-                all_keys.update(item.keys())
-
-            # Add columns
-            for key in sorted(all_keys):
-                table.add_column(str(key))
-
-            # Add rows (limit to first 20)
-            for item in results[:20]:
-                row_values = []
-                for key in sorted(all_keys):
-                    value = item.get(key, "")
-                    row_values.append(str(value))
-                table.add_row(*row_values)
-
-            console.print(table)
-
-            if len(results) > 20:
-                console.print(f"[dim]... and {len(results) - 20} more rows")
-        else:
-            # Simple list display
-            for i, item in enumerate(results[:20], 1):
-                console.print(f"{i}. {item}")
-
-            if len(results) > 20:
-                console.print(f"[dim]... and {len(results) - 20} more items")
-
-    else:
-        # Fallback to JSON-like display
-        console.print_json(data=results)
+        raise Failed(f"Failed to load config file {path}: {e}")
 
 
 def display_success(message: str) -> None:
-    """Display success message with formatting"""
-    console.print(f"[bold green]✅ {message}")
+    """``✓ message``: something done, or a check passed."""
+    console.print(f"[passed]✓[/passed] {message}")
 
 
 def display_warning(message: str) -> None:
-    """Display warning message with formatting"""
-    console.print(f"[bold yellow]⚠️ {message}")
+    """``! message``: worth knowing, not a failure. Written to stderr."""
+    errors.print(f"[warning]![/warning] {message}")
 
 
 def display_error(message: str) -> None:
-    """Display error message with formatting"""
-    console.print(f"[bold red]❌ {message}")
+    """``✗ message``: something that failed. Written to stderr."""
+    errors.print(f"[failed]✗[/failed] {message}")
 
 
 def display_info(message: str) -> None:
-    """Display info message with formatting"""
-    console.print(f"[cyan]ℹ️ {message}")
+    """A message in passing."""
+    console.print(f"[secondary]{message}[/secondary]")
 
 
-def confirm_action(message: str, default: bool = False) -> bool:
-    """Get user confirmation for dangerous actions"""
-    return click.confirm(f"⚠️ {message}", default=default)
+def display_heading(title: str) -> None:
+    """A section's title, with a blank line above it."""
+    console.print(f"\n[heading]{title}[/heading]")
 
 
-def format_duration(seconds: float) -> str:
-    """Format duration in seconds to human readable format"""
-    if seconds < 60:
-        return f"{seconds:.1f}s"
-    elif seconds < 3600:
-        minutes = seconds / 60
-        return f"{minutes:.1f}m"
-    else:
-        hours = seconds / 3600
-        return f"{hours:.1f}h"
-
-
-def create_status_panel(title: str, content: str, status: str = "info") -> Panel:
-    """Create a status panel with appropriate styling"""
-    style_map = {
-        "success": "green",
-        "error": "red",
-        "warning": "yellow",
-        "info": "cyan",
-    }
-
-    style = style_map.get(status, "cyan")
-    return Panel(
-        Text(content, style=style), title=title, border_style=style, padding=(1, 2)
-    )
-
-
-def launch_tui(cli_config, initial_tab: str = "dashboard", initial_data: dict = None):
-    """Launch the TUI application with specified tab and optional initial data
-
-    Args:
-        cli_config: CLI configuration object
-        initial_tab: Which tab to show initially (default: "dashboard")
-        initial_data: Initial data to pre-fill in the tab (default: None)
-    """
-    try:
-        from hackagent.interfaces.tui import HackAgentTUI
-
-        app = HackAgentTUI(
-            cli_config, initial_tab=initial_tab, initial_data=initial_data
-        )
-        app.run()
-
-    except ImportError:
-        console.print("[bold red]❌ TUI dependencies not installed[/bold red]")
-        console.print("\n[cyan]💡 Install with:[/cyan]")
-        console.print("  uv add textual")
-        raise click.ClickException("TUI dependencies not installed")
-    except Exception as e:
-        console.print(f"[bold red]❌ TUI failed to start: {e}[/bold red]")
-        raise click.ClickException(f"TUI failed to start: {e}")
+def display_hint(what: str, command: str) -> None:
+    """What to do next, and the command that does it."""
+    console.print(f"  [secondary]{what}:[/secondary] [accent]{command}[/accent]")

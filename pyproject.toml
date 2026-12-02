@@ -1,7 +1,7 @@
 [project]
 name = "hackagent"
 version = "0.20.0"
-description = "HackAgent is an open-source security toolkit to detect vulnerabilities of your AI Agents."
+description = "The open-source red-team toolkit for AI models and agents"
 authors = [
     {name = "AI Security Lab", email = "ais@ai4i.it"}
 ]
@@ -22,8 +22,8 @@ classifiers = [
 
 dependencies = [
     "httpx>=0.27.0",
-    "pydantic[email]>=2.0",
-    "litellm>=1.69.2",
+    "pydantic[email]>=2.14.4",
+    "litellm>=1.111.0",
     "openai>=1.0.0",
     "rich>=14.0.0",
     "click>=8.1.0",
@@ -35,7 +35,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "datamodel-code-generator[http,ruff]>=0.54.0",
+    "datamodel-code-generator[http,ruff]>=0.92.0",
     "openapi-python-client>=0.24.3,<0.29.0",
     "ruff>=0.11.9",
     "pytest>=8.3.5",
@@ -47,7 +47,7 @@ dev = [
     "pytest-timeout>=2.0",
     "google-adk>=2.11.0",
     "anyio>=4.3.0",
-    "pytest-asyncio>=0.23.7,<1.5.0",
+    "pytest-asyncio>=0.23.7,<1.6.0",
     "mcp>=1.21.2",
     # vllm needs Python 3.11+ and pulls CUDA-only wheels, so it is Linux-only.
     "vllm>=0.32.0; python_version >= '3.11' and sys_platform == 'linux'",
@@ -144,7 +144,6 @@ artifacts = [
 [tool.hatch.build.targets.sdist]
 include = [
     "/hackagent",
-    "/assets",
 ]
 
 [tool.coverage.run]
@@ -305,3 +304,6 @@ ignore_imports = [
 [[tool.importlinter.contracts]]
 name = "No logging-handler setup outside interfaces"
 type = "logging_handlers"
+# capture() attaches the handler an interface (or the run activity relay)
+# passes it, for the length of one run; the library still installs none.
+allowed_modules = ["hackagent.core.logging"]

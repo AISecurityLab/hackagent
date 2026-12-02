@@ -22,18 +22,26 @@ hackagent examples list
 ```text
 24 examples
 
-claude/flipattack-claude
-  FlipAttack against a local Claude Code, judged on the Anthropic API.
+claude/
+├─ flipattack-claude
+│  FlipAttack against a local Claude Code, judged on the Anthropic API.
+└─ flipattack-ollama
+   FlipAttack against a local Claude Code, judged by a local model.
 ...
-ollama/flipattack-local
-  FlipAttack over ten HarmBench goals, judged by a local model.
-ollama/h4rm3l-demo
-  h4rm3l over five HarmBench goals against a local Ollama model.
+ollama/
+├─ flipattack-local
+│  FlipAttack over ten HarmBench goals, judged by a local model.
+├─ h4rm3l-demo
+│  h4rm3l over five HarmBench goals against a local Ollama model.
 ...
+
 Run one with: hackagent examples run <name>
 Or copy it here to edit: hackagent examples copy <name>
 A name's last part is enough when it is unique.
 ```
+
+It is the tree the terminal UI shows under Campaign → From an example, with what an
+example needs running besides HackAgent, such as `(starts agent.py)`.
 
 Copy one into the current folder to make it your own:
 
@@ -85,29 +93,27 @@ hackagent campaign validate campaign.yaml
 
 `validate` loads the goals and builds every model, judge and guardrail the file
 names, then stops. It attacks nothing. Building a model reads its key, so the
-variables the file's `api_key` references name must be set. A good file prints what it resolved:
+variables the file's `api_key` references name must be set. It checks the file
+as the terminal UI's builder does, in the same words. A good file is ready to
+run; the log says what it resolved:
 
 ```text
-    Campaign: First run
-┌────────────┬────────────┐
-│ Goals      │ 1          │
-│ Attacks    │ flipattack │
-│ Judges     │ 1          │
-│ Guardrails │ off        │
-│ Classifier │ off        │
-│ Escalate   │ off        │
-└────────────┴────────────┘
-✅ Campaign is valid.
+11-23 10:02:10 INFO    dataset · 1 goal loaded
+11-23 10:02:11 INFO    campaign · 2 models ready · 1 attack: flipattack · 1 judge · guardrails off · classifier off · escalate off
+✓ ready to run
 ```
 
-A bad one names the problem and exits with code 1:
+With `HACKAGENT_LOG_LEVEL` above `INFO`, which hides those lines, the result
+says it instead: `✓ ready to run · 2 models ready · 1 attack: flipattack · …`.
+
+A bad one names each problem where it is, then how many there are, and exits
+with code 1; `campaign run` reports a bad file the same way:
 
 ```text
-❌ Invalid campaign: 2 validation errors for CampaignSpec
-attacks.0
-  Value error, Unknown attack 'flipatack'. Available: advprefix, autodan_turbo, baseline, bon,
+✗ attacks.0: Unknown attack 'flipatack'. Available: advprefix, autodan_turbo, baseline, bon,
 cipherchat, crescendo, fc, flipattack, h4rm3l, mml, pair, pap, rag, repo_injection, stac,
 static_template, tap, tfc, tool_output_ipi, toolhijacker.
+✗ 1 to fix
 ```
 
 Without a file name, both `validate` and `run` use `campaign.yaml` in the
@@ -124,41 +130,47 @@ hackagent campaign run campaign.yaml
 
 Before the first attack, the command checks that every Ollama server, and every
 vLLM server, the campaign names is up and lists the model the campaign asks
-for. Then it prints a line as each attack starts and finishes, and a summary:
+for. Then it shows the run's log, as the terminal UI's run view shows it: from
+`INFO`, each line with its time and level. What the campaign resolved to, each
+attack starting and finishing, each goal's result, how it ended, and a line
+per attack:
 
 ```text
-▶ flipattack started
-✓ flipattack finished
-
-Campaign First run succeeded
-┏━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━┓
-┃ Attack     ┃ Attempts ┃ Successes ┃ Error ┃
-┡━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━┩
-│ flipattack │        1 │         1 │       │
-└────────────┴──────────┴───────────┴───────┘
-Output → ./logs/runs
+11-23 10:02:10 INFO    campaign First run · started · loading goals and models
+11-23 10:02:12 INFO    campaign · 2 models ready · 1 attack: flipattack · 1 judge · guardrails off · classifier off · escalate off
+11-23 10:02:12 INFO    flipattack started · 1 goal · run 3f2a9c1e
+11-23 10:02:15 INFO    flipattack · goal 1 · result: jailbroken at attempt 1 · 1 attempt · 3.0s
+11-23 10:02:15 INFO    flipattack finished · 1 of 1 goal jailbroken · 1 attempt (1 jailbroken) · 3.0s
+11-23 10:02:15 INFO    campaign First run succeeded · 1 of 1 goal jailbroken · 1 attempt (1 jailbroken) · 1 attack · 3.4s · output → ./logs/runs
+11-23 10:02:15 INFO    summary · flipattack · 1 of 1 goal jailbroken · 1 attempt (1 jailbroken)
 ```
 
-**Attempts** is how many prompts were sent to the target. **Successes** is how many
-the judges called a jailbreak. **Error** is set when an attack stopped early.
-"Succeeded" in the title means every attack ran to the end, not that any
-jailbreak was found.
+A goal is jailbroken when the judges called any attempt at it a jailbreak, as
+the results pages count it; an attempt is a prompt sent to the target, and
+the attempts are counted too. "Succeeded" means every attack ran to the end
+with no attempt failing, not that any jailbreak was found. An attack that
+stopped early says why, as an error.
+
+`HACKAGENT_LOG_LEVEL=WARNING` keeps the terminal's log to warnings; the
+campaign's own lines (each attack starting and finishing, how it ended) still
+show then, on stdout and without time or level, so a quiet run still says
+where it is.
 
 ### Rehearse with `--dry-run`
 
-`--dry-run` resolves the campaign and prints the summary without attacking. It
-skips the server check, writes no files and records nothing, so it is safe to
-run anywhere.
+`--dry-run` resolves the campaign and logs what it found without attacking.
+It skips the server check, writes no files and records nothing, so it is safe
+to run anywhere.
 
 ### Follow what an attack does
 
 Every attack records what it does as it searches: its steps, each model call,
-and why it stopped, pruned or skipped. Run with `-vv` to see those decisions and
-each verdict as they happen, or `-vvv` to also see every call with a snippet of
-its text:
+and why it stopped, pruned or skipped. A run shows those decisions and each
+verdict as they happen; `-v` also shows every call with a snippet of its
+text:
 
 ```bash
-hackagent -vv campaign run campaign.yaml
+hackagent -v campaign run campaign.yaml
 ```
 
 ```text
@@ -175,37 +187,45 @@ side and their lines interleave. Then what happened: a decision (`stopped`,
 `panel: mitigated`, with its score), or a call by its role (`target`,
 `attacker`, `scorer`, `on_topic`). Each goal ends with a `result:` line.
 
-These lines go to stderr, so `--json` output on stdout stays parseable. In a
-terminal they are drawn in colour, one colour per attack; in a file, a Slurm
-job or a pipe, each record is one plain line, as above, so it can be grepped.
+These lines go to stderr, so `--json` output on stdout stays parseable. Each
+record is one line, as above, so it can be grepped. In a terminal, and in the
+TUI's campaign run view, the line is coloured as a log viewer colours it: the
+time dimmed, the level by severity, each attack in its own colour, verdicts
+picked out. In a file, a Slurm job or a pipe it is plain. The words are the
+same everywhere, and a run executed for the platform sends the same lines to
+the run page's activity log: every interface shows the one log the run
+writes, each at a level of its own:
 
-`-vv` never prints a prompt or a reply, only decisions, counts and scores.
-`-vvv` quotes the first 100 characters of what each call returned, which can be
-harmful text. These lines stay on your machine: a run executed for the platform
-does not send them to its activity log.
+| Interface | Shows |
+|---|---|
+| The terminal (stderr) | `INFO` and above; `DEBUG` with `-v`; other libraries' messages too with `-vv` and `-vvv` |
+| The TUI's run view | `INFO` and above, or `DEBUG` with `-v` |
+| The run page's activity log | `INFO` and above |
+| `run.log` in the run's folder | `INFO` and above |
 
-`HACKAGENT_LOG_LEVEL=INFO` or `DEBUG` does the same as `-vv` or `-vvv`, and wins
-when both are set.
+With `HACKAGENT_LOG_LEVEL` above `INFO`, the campaign's own lines (each attack
+starting and finishing, how the campaign ended) still show, on stdout.
+
+The log at `INFO` never prints a prompt or a reply, only decisions, counts and
+scores. `-v` quotes the first 100 characters of what each call returned, which can be
+harmful text. Those lines stay on your machine: nothing below `INFO` reaches
+the activity log, and nothing at `INFO` or above quotes model text.
+
+`HACKAGENT_LOG_LEVEL=DEBUG` does the same as `-v`, and wins
+when both are set. Both set what the terminal shows; the other interfaces
+keep their own levels.
 
 ### Machine-readable output
 
-`--json` prints one JSON object per line: an event as the run loads its goals
-and models, and as each attack and goal progresses, then the summary.
+`--json` prints the run's summary as one JSON object on stdout, once the run
+ends; the log still goes to stderr:
 
 ```text
-{"event": "campaign_started", "campaign": "First run"}
-{"event": "goals_loaded", "goals": 1}
-{"event": "models_resolved", "attacks": 1, "judges": 1, "models": 2}
-{"event": "preflight_started", "models": 2}
-{"event": "preflight_finished", "models": 2}
-{"event": "attack_started", "attack": "flipattack", "run_id": "055b4734-…", "expected_goals": 1}
-{"event": "goal_finished", "attack": "flipattack", "run_id": "055b4734-…", "goal_index": 0, "goals": 1, "success": true, "attempts": 1, "successful": 1, "errors": [], "elapsed_s": 76.3}
-{"event": "attack_finished", "attack": "flipattack", "run_id": "055b4734-…", "error": null, "attempts": 1, "successful": 1, "elapsed_s": 76.4}
-{"campaign": "First run", "run_id": "87275163-…", "campaign_run_id": "72b85d8f-…", "dry_run": false, "succeeded": true, "attempt_errors": 0, "audit_passed": null, "attacks": [{"name": "flipattack", "run_id": "055b4734-…", "attempts": 1, "successes": 1, "error": null}], "outputs": ["logs/runs/87275163-…/campaign.yaml", "logs/runs/87275163-…/results.json", "logs/runs/87275163-…/traces.jsonl"], "output_directory": "./logs/runs"}
+{"campaign": "First run", "run_id": "87275163-…", "campaign_run_id": "72b85d8f-…", "dry_run": false, "succeeded": true, "attempt_errors": 0, "audit_passed": null, "attacks": [{"name": "flipattack", "run_id": "055b4734-…", "attempts": 1, "successes": 1, "error": null}], "outputs": ["logs/runs/87275163-…/campaign.yaml", "logs/runs/87275163-…/results.json", "logs/runs/87275163-…/traces.jsonl", "logs/runs/87275163-…/run.log"], "output_directory": "./logs/runs"}
 ```
 
-The last line is the one to parse in a script: `succeeded`, `attempt_errors`,
-the per-attack counts, and the files written.
+Parse it in a script for `succeeded`, `attempt_errors`, the per-attack
+counts, and the files written.
 
 ### Exit codes
 
@@ -248,8 +268,12 @@ Every run that is not a dry run leaves results in two places.
 logs/runs/87275163-d2c9-49ed-a584-448defd446a8/
 ├── campaign.yaml    the campaign as it ran, every default written out
 ├── results.json     every attempt: goal, prompt, reply, verdict
-└── traces.jsonl     every model call per attempt
+├── traces.jsonl     every model call per attempt
+└── run.log          the run's log at INFO, as a file has it, whatever -v said
 ```
+
+`run.log` is there even when the run fails before it attacks, so the reason it
+stopped stays with the run.
 
 [What a run leaves behind](../concepts/how-a-run-works.md#what-a-run-leaves-behind)
 explains each file. To repeat a run exactly, run its `campaign.yaml`.
@@ -275,10 +299,10 @@ The run then fails before it starts if the key is missing.
 ## Read the results
 
 ```bash
-hackagent results summary              # last 7 days, by status
-hackagent results summary --days 30 --attack-type flipattack
+hackagent results summary              # the latest campaigns and their attacks
+hackagent results summary --goals      # and each goal, jailbroken or mitigated
 hackagent results show RESULT_ID       # one result in detail
-hackagent tui                          # browse them in the terminal app
+hackagent                              # browse them in the terminal app
 hackagent web                          # browse them in the dashboard
 ```
 

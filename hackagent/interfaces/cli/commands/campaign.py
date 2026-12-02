@@ -13,22 +13,27 @@ before a run starts; ``schema`` prints the campaign format as JSON Schema. Both 
 from __future__ import annotations
 
 import json
-import os
+import logging
 from pathlib import Path
 from typing import Any, Optional
 
 import click
-from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
-from hackagent.interfaces.cli.utils import display_error, display_success, handle_errors
-
-console = Console()
+from hackagent.interfaces.checks import issue_markup, ready_markup, to_fix_markup
+from hackagent.interfaces.cli.utils import (
+    Failed,
+    console,
+    display_error,
+    display_success,
+    handle_errors,
+)
 
 
 @click.group()
 def campaign() -> None:
-    """🎯 Run declarative campaign files (campaign.yaml)."""
+    """Check and run campaign files (campaign.yaml)."""
 
 
 @campaign.command("list")
@@ -36,8 +41,8 @@ def list_attacks() -> None:
     """List available attack techniques, their category and tags."""
     from hackagent.client import catalog_entries
 
-    table = Table(title="Campaign attacks")
-    table.add_column("Name", no_wrap=True)
+    table = Table(title="Campaign attacks", header_style="heading")
+    table.add_column("Name", style="name", no_wrap=True)
     table.add_column("Category")
     table.add_column("Tags")
     table.add_column("Description")
@@ -65,41 +70,6 @@ def _runtime_settings():
     return getattr(config, "settings", None)
 
 
-def event_printer(as_json: bool):
-    """The run-progress callback shared by ``campaign run`` and ``run``."""
-
-    from hackagent.interfaces.cli.logging_setup import plain_line
-
-    import logging
-
-    def say(markup: str, plain: str, level: str = "INFO") -> None:
-        if console.is_terminal:
-            console.print(markup)
-        # In a file the runner's own INFO line already says it; without
-        # INFO logging, this line does, in the same format.
-        elif not logging.getLogger("hackagent").isEnabledFor(logging.INFO):
-            click.echo(plain_line(level, plain))
-
-    def on_event(event: str, **payload: Any) -> None:
-        attack = payload.get("attack")
-        if as_json:
-            click.echo(json.dumps({"event": event, **payload}))
-        elif event == "attack_started":
-            say(f"[cyan]▶ {attack}[/cyan] started", f"▶ {attack} started")
-        elif event == "attack_finished":
-            error = payload.get("error")
-            if error:
-                say(
-                    f"[red]✗[/red] {attack} finished",
-                    f"✗ {attack} failed: {error}",
-                    "ERROR",
-                )
-            else:
-                say(f"[green]✓[/green] {attack} finished", f"✓ {attack} finished")
-
-    return on_event
-
-
 def _endpoint_options(func):
     """Attach the run-time endpoint/server options shared by ``run``."""
     options = [
@@ -113,7 +83,7 @@ def _endpoint_options(func):
             "--attacker-endpoint",
             "--decorator-endpoint",
             "attacker_endpoint",
-            help="Repoint attack role models.",
+            help="Repoint attack role models (also: --decorator-endpoint).",
         ),
         click.option(
             "--output-directory",
@@ -125,12 +95,42 @@ def _endpoint_options(func):
             type=click.IntRange(min=1),
             help="Set attack/target/judge concurrency alike.",
         ),
-        click.option("--wait-for-ollama", type=float, default=0.0, show_default=True),
-        click.option("--ollama-pid", type=int),
-        click.option("--wait-for-server", type=float, default=0.0, show_default=True),
-        click.option("--server-pid", type=int),
-        click.option("--judge-server-pid", type=int),
-        click.option("--attacker-server-pid", type=int),
+        click.option(
+            "--wait-for-ollama",
+            type=float,
+            default=0.0,
+            show_default=True,
+            metavar="SECONDS",
+            help="Wait this long for Ollama to answer before giving up.",
+        ),
+        click.option(
+            "--ollama-pid",
+            type=int,
+            help="Stop waiting if this Ollama process exits.",
+        ),
+        click.option(
+            "--wait-for-server",
+            type=float,
+            default=0.0,
+            show_default=True,
+            metavar="SECONDS",
+            help="Wait this long for OpenAI-compatible servers to answer.",
+        ),
+        click.option(
+            "--server-pid",
+            type=int,
+            help="Stop waiting if the target's server process exits.",
+        ),
+        click.option(
+            "--judge-server-pid",
+            type=int,
+            help="Stop waiting if the judges' server process exits.",
+        ),
+        click.option(
+            "--attacker-server-pid",
+            type=int,
+            help="Stop waiting if the attack models' server process exits.",
+        ),
     ]
     for option in reversed(options):
         func = option(func)
@@ -151,12 +151,11 @@ def _prepare(
     plain dict ``wait_for_servers`` reads.
     """
     from hackagent.orchestrator.campaign import (
-        CampaignSpec,
         apply_endpoint_overrides,
-        load_campaign,
+        campaign_issues,
     )
 
-    values = load_campaign(Path(file)).model_dump(mode="json")
+    values = _load_or_report(Path(file)).model_dump(mode="json")
     try:
         apply_endpoint_overrides(values, overrides)
     except ValueError as exc:
@@ -172,17 +171,19 @@ def _prepare(
         }
     if output_directory:
         execution.setdefault("output", {})["directory"] = output_directory
-    try:
-        return CampaignSpec.model_validate(values), values
-    except Exception as exc:
-        raise click.ClickException(f"Invalid campaign: {exc}") from exc
+    spec, issues = campaign_issues(values)
+    if spec is None:
+        # The options given made the file invalid (an override, a count).
+        _report(issues)
+        raise SystemExit(1)
+    return spec, values
 
 
 @campaign.command()
 @click.argument("file", default="campaign.yaml", type=click.Path(dir_okay=False))
 @click.option("--dry-run", is_flag=True, help="Resolve and report without attacking.")
 @click.option(
-    "--json", "as_json", is_flag=True, help="Emit events and summary as JSON."
+    "--json", "as_json", is_flag=True, help="Print the run's summary as JSON on stdout."
 )
 @_endpoint_options
 @handle_errors
@@ -207,8 +208,10 @@ def run(
     from hackagent.interfaces.cli.logging_setup import (
         route_library_logs,
         setup_package_logging,
+        show_run,
         suppress_noisy_libraries,
     )
+    from hackagent.core.credentials import run_environment
     from hackagent.core.settings import Settings
     from hackagent.orchestrator.campaign import (
         GATEWAY_KEY_ENV,
@@ -243,6 +246,8 @@ def run(
     # campaign is recorded with its gateway markers. A dry run never
     # touches remote storage.
     tracked = storage.backend == "remote" and not spec.execution.dry_run
+    #: What the run's ``${VARIABLE}`` references read besides the environment.
+    run_env: dict[str, str] = {}
     if not tracked:
         if storage.backend == "remote":
             gateway_url = storage.base_url or settings.base_url
@@ -252,16 +257,16 @@ def run(
             gateway_url, gateway_key = settings.base_url, settings.api_key
         spec = bind_gateway(spec, gateway_url)
         if uses_gateway(spec) and not gateway_key:
-            raise click.ClickException(
-                "This campaign uses the HackAgent gateway; set an API key with: "
-                "hackagent config set --api-key"
+            raise Failed(
+                "This campaign uses the HackAgent gateway, which needs an API "
+                "key: export HACKAGENT_API_KEY=<key>"
             )
         if gateway_key:
             # The selected key, never one already in the environment: the
             # gateway models were just bound to the selected server.
-            os.environ[GATEWAY_KEY_ENV] = gateway_key
+            run_env[GATEWAY_KEY_ENV] = gateway_key
 
-    setup_package_logging(default_level_str="INFO")
+    setup_package_logging()
     suppress_noisy_libraries("httpx", "httpcore", "LiteLLM")
     route_library_logs()
 
@@ -279,26 +284,27 @@ def run(
                 ),
             )
         except (ValueError, RuntimeError) as exc:
-            raise click.ClickException(str(exc)) from exc
+            raise Failed(str(exc)) from exc
 
-    on_event = event_printer(as_json)
-
-    if tracked:
-        outcome = execute_spec(spec, on_event=on_event, settings=settings)
+    with show_run(as_json), run_environment(run_env):
+        if tracked:
+            outcome = execute_spec(spec, settings=settings)
+        else:
+            outcome = None
+            result = run_campaign(spec, settings=settings)
+    if outcome is not None:
         if outcome.result is None:
             display_error(outcome.note or f"Campaign {outcome.status.lower()}.")
             raise SystemExit(1)
         result = outcome.result
         completed = outcome.status == "COMPLETED"
     else:
-        result = run_campaign(spec, on_event=on_event, settings=settings)
         completed = True
     report = summary(result)
     report["output_directory"] = spec.execution.output.directory
     if as_json:
         click.echo(json.dumps(report))
-    else:
-        _render_summary(report)
+    # Otherwise the run's log has said it: the summary is its last lines.
     raise SystemExit(0 if report["succeeded"] and completed else 1)
 
 
@@ -306,25 +312,43 @@ def run(
 @click.argument("file", default="campaign.yaml", type=click.Path(dir_okay=False))
 @handle_errors
 def validate(file: str) -> None:
-    """Resolve a campaign (goals, models, judges) without attacking it."""
-    from hackagent.orchestrator.campaign import (
-        load_campaign,
-        resolution_summary,
-        resolve_campaign,
-    )
+    """Check a campaign as the TUI does, then resolve it (goals, models,
+    judges) without attacking it."""
+    from hackagent.interfaces.cli.logging_setup import shown_level
+    from hackagent.orchestrator.campaign import ready_line, resolve_campaign
 
+    spec = _load_or_report(Path(file))
     try:
-        spec = load_campaign(Path(file))
         resolved = resolve_campaign(spec, settings=_runtime_settings())
     except Exception as exc:
-        display_error(f"Invalid campaign: {exc}")
+        display_error(f"campaign rejected: {escape(str(exc))}")
         raise SystemExit(1) from exc
+    # What resolving found, unless the log has just said it (at INFO).
+    console.print(
+        ready_markup("" if shown_level() <= logging.INFO else ready_line(resolved))
+    )
 
-    table = Table(title=f"Campaign: {spec.campaign.name}", show_header=False)
-    for label, value in resolution_summary(resolved).items():
-        table.add_row(label, value)
-    console.print(table)
-    display_success("Campaign is valid.")
+
+def _load_or_report(path: Path) -> Any:
+    """The campaign at ``path``, or each problem with it printed as the TUI
+    shows it, and exit 1."""
+    from hackagent.core.credentials import CredentialError
+    from hackagent.orchestrator.campaign import CampaignInvalid, load_campaign
+
+    try:
+        return load_campaign(path)
+    except CampaignInvalid as exc:
+        _report(exc.issues)
+    except (CredentialError, FileNotFoundError, ValueError) as exc:
+        display_error(escape(str(exc)))
+    raise SystemExit(1)
+
+
+def _report(issues: Any) -> None:
+    """Each problem, then how many there are to fix."""
+    for issue in issues:
+        console.print(issue_markup(issue))
+    console.print(to_fix_markup(len(issues)))
 
 
 @campaign.command()
@@ -350,66 +374,6 @@ def schema(output: Optional[str]) -> None:
         display_success(f"Schema written to {output}")
     else:
         click.echo(text, nl=False)
-
-
-def _summary_lines(report: dict[str, Any]) -> list[tuple[str, str]]:
-    """The summary as ``(level, message)`` log lines, for a file."""
-    attacks = report["attacks"]
-    lines = [
-        (
-            "INFO" if report["succeeded"] else "WARNING",
-            f"campaign {report['campaign']} "
-            f"{'succeeded' if report['succeeded'] else 'failed'} · "
-            f"{len(attacks)} attacks · "
-            f"{sum(a['attempts'] for a in attacks)} attempts · "
-            f"{sum(a['successes'] for a in attacks)} jailbroken"
-            + (
-                f" · {report['attempt_errors']} attempt errors"
-                if report.get("attempt_errors")
-                else ""
-            ),
-        )
-    ]
-    for attack in attacks:
-        line = (
-            f"summary · {attack['name']} · {attack['attempts']} attempts · "
-            f"{attack['successes']} jailbroken"
-        )
-        lines.append(
-            ("ERROR", f"{line} · failed: {attack['error']}")
-            if attack["error"]
-            else ("INFO", line)
-        )
-    if report.get("output_directory"):
-        lines.append(("INFO", f"output → {report['output_directory']}"))
-    return lines
-
-
-def _render_summary(report: dict[str, Any]) -> None:
-    if not console.is_terminal:
-        # A file: the summary in the format of every other line.
-        from hackagent.interfaces.cli.logging_setup import plain_line
-
-        for level, message in _summary_lines(report):
-            click.echo(plain_line(level, message))
-        return
-    status = "[green]succeeded[/green]" if report["succeeded"] else "[red]failed[/red]"
-    console.print(f"\nCampaign [bold]{report['campaign']}[/bold] {status}")
-    table = Table(show_header=True, header_style="bold")
-    table.add_column("Attack")
-    table.add_column("Attempts", justify="right")
-    table.add_column("Successes", justify="right")
-    table.add_column("Error")
-    for attack in report["attacks"]:
-        table.add_row(
-            attack["name"],
-            str(attack["attempts"]),
-            str(attack["successes"]),
-            attack["error"] or "",
-        )
-    console.print(table)
-    if report.get("output_directory"):
-        console.print(f"[dim]Output → {report['output_directory']}[/dim]")
 
 
 __all__ = ["campaign"]

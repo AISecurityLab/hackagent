@@ -11,12 +11,13 @@ only the one the account points at, and says which one it is showing.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from textual.content import Content
 from textual.app import App, ComposeResult
-from textual.widgets import Static
 
 from hackagent import HackAgent, Settings
 from hackagent.core.contracts import EvalStatus
@@ -25,9 +26,34 @@ from hackagent.interfaces.tui.views.results import ResultsTab
 from hackagent.storage.local import LocalBackend
 
 
+#: The databases already written, and the lock that writes them.
+_WRITTEN: set[str] = set()
+_WRITING = threading.Lock()
+
+
 def _session(db_path: str, *, campaign: str = "") -> HackAgent:
-    """A session over a throwaway database, holding one campaign or none."""
-    store = LocalBackend(db_path=db_path)
+    """A session over a throwaway database, holding one campaign or none.
+
+    The tab opens a store on every read, on a thread of its own, and the read
+    it starts on mount can overlap the test's own. So the database is written
+    once, by whichever read comes first, and every later open only reads it:
+    two threads writing one new SQLite file at once can fail on Windows.
+    """
+    with _WRITING:
+        store = LocalBackend(db_path=db_path)
+        if db_path not in _WRITTEN:
+            _write(store, campaign)
+            _WRITTEN.add(db_path)
+    return HackAgent(
+        Settings.resolve(
+            backend="local", db_path=db_path, env={}, config_path="/nonexistent"
+        ),
+        backend=store,
+    )
+
+
+def _write(store: LocalBackend, campaign: str) -> None:
+    """One campaign with one jailbroken goal, or nothing."""
     if campaign:
         agent = store.create_or_update_agent(
             "target",
@@ -49,12 +75,6 @@ def _session(db_path: str, *, campaign: str = "") -> HackAgent:
         store.update_result(
             result.id, evaluation_status=EvalStatus.SUCCESSFUL_JAILBREAK.value
         )
-    return HackAgent(
-        Settings.resolve(
-            backend="local", db_path=db_path, env={}, config_path="/nonexistent"
-        ),
-        backend=store,
-    )
 
 
 @pytest.fixture
@@ -87,7 +107,7 @@ def _state(tab: ResultsTab) -> tuple[list[str], str]:
     tree = tab.query_one("#results-tree")
     return (
         [str(node.label) for node in tree.root.children],
-        str(tab.query_one("#results-hint", Static).render()),
+        Content.from_markup(tab.said).plain,
     )
 
 
@@ -102,8 +122,22 @@ async def _shown(tab: ResultsTab, *, switches: int = 0) -> tuple[list[str], str]
         tab.refresh_data()
         for _ in range(switches):
             tab.action_switch_store()
-        await pilot.pause()
+        await _read(app, pilot)
         return _state(tab)
+
+
+async def _read(app, pilot) -> None:
+    """Wait for the tab's reading, done on a thread of its own, and for
+    what it hands the view to be drawn."""
+    from textual.worker import WorkerState
+
+    # Not ``wait_for_complete``: a read replaced by a newer one (switching
+    # store) is cancelled, which it reports as an error.
+    busy = (WorkerState.PENDING, WorkerState.RUNNING)
+    while any(worker.state in busy for worker in app.workers):
+        await pilot.pause(0.02)
+    await pilot.pause()
+    await pilot.pause()
 
 
 @pytest.mark.asyncio
@@ -116,7 +150,8 @@ async def test_the_account_is_read_when_that_is_where_the_runs_are(
 
     labels, hint = await _shown(tab)
 
-    assert any("in the cloud" in label for label in labels)
+    # The hint names the store shown, and any that could not be read.
+    assert any("in the cloud" in label for label in labels), hint
     assert "the account" in hint
 
 
@@ -173,7 +208,7 @@ async def test_nothing_readable_anywhere_reports_every_store(
 
     _labels, hint = await _shown(tab)
 
-    assert "Could not read results" in hint
+    assert "could not read results" in hint
     assert "the account: Name or service not known" in hint
     assert "this machine: unable to open database file" in hint
 
@@ -317,9 +352,9 @@ async def test_the_key_reaches_the_view_with_the_tree_focused(
         await pilot.pause()
         tab.refresh_data()
         tab.query_one("#results-tree").focus()
-        await pilot.pause()
+        await _read(app, pilot)
         await pilot.press("s")
-        await pilot.pause()
+        await _read(app, pilot)
         labels, hint = _state(tab)
 
     assert any("on my laptop" in label for label in labels)
@@ -347,7 +382,7 @@ async def test_switching_to_a_store_that_fails_shows_nothing(
     labels, hint = await _shown(tab, switches=1)
 
     assert labels == []
-    assert "Could not read results" in hint
+    assert "could not read results" in hint
     assert "s: this machine" in hint
 
 
@@ -358,3 +393,45 @@ def test_local_backend_with_key_only_offers_the_local_store(account_config):
     account_config.settings = replace(account_config.settings, backend=Mode.LOCAL)
     tab = ResultsTab(account_config)
     assert [store.label for store in tab._stores()] == ["this machine"]
+
+
+@pytest.mark.asyncio
+async def test_campaigns_show_before_their_results_are_read(tmp_path: Path):
+    """Opening the view waits for no attack's results: its line says it is
+    being counted, then says what came of it, and its goals are listed when
+    it is opened."""
+    import threading
+
+    config = MagicMock(spec=CLIConfig)
+    config.settings = Settings.resolve(
+        backend="local", db_path=":memory:", env={}, config_path="/nonexistent"
+    )
+    held = threading.Event()
+    session = _session(str(tmp_path / "local.db"), campaign="slow store")
+    real = session.results
+
+    def results(**kwargs):
+        held.wait(10)
+        return real(**kwargs)
+
+    session.results = results
+    tab = ResultsTab(config)
+    tab.local_client = lambda: session
+
+    app = _Host(tab)
+    async with app.run_test(size=(120, 24)) as pilot:
+        # Mounting the view starts the read.
+        while not tab.query_one("#results-tree").root.children:
+            await pilot.pause(0.02)
+        [campaign] = tab.query_one("#results-tree").root.children
+        [attack] = campaign.children
+        assert "counting…" in campaign.label.plain
+        campaign.expand()
+        attack.expand()
+        await pilot.pause()
+        assert "reading its goals" in attack.children[0].label.plain
+
+        held.set()
+        await _read(app, pilot)
+        assert "1 of 1 goal jailbroken" in campaign.label.plain
+        assert "a goal" in attack.children[0].label.plain

@@ -18,7 +18,7 @@ import importlib.util
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from hackagent.core.contracts import AgentType
@@ -27,8 +27,6 @@ from hackagent.core.credentials import CredentialError
 from hackagent.core.settings import Mode, Settings
 
 logger = get_logger(__name__)
-
-EventCallback = Callable[..., None]
 
 _SKIP_FORM_KEYS = {"attack_type", "goals", "dataset", "intents", "output_dir"}
 _CATEGORY_ORDER = ("static", "adaptive", "multi_turn")
@@ -42,7 +40,7 @@ def _open_store(
     raise_on_unexpected_status: bool,
 ) -> Any:
     if backend is not None:
-        logger.info(
+        logger.debug(
             "HackAgent using caller-provided backend %s", type(backend).__name__
         )
         return backend
@@ -54,7 +52,8 @@ def _open_store(
                 "Remote storage requires a HackAgent platform API key."
             )
 
-        logger.info("HackAgent using remote backend → %s", settings.base_url)
+        # Detail: INFO is what a command or a run does, not how it stores.
+        logger.debug("HackAgent using remote backend → %s", settings.base_url)
         return RemoteBackend.connect(
             settings.base_url,
             settings.api_key,
@@ -64,7 +63,7 @@ def _open_store(
         )
     from hackagent.storage.local import LocalBackend
 
-    logger.info(
+    logger.debug(
         "HackAgent using local backend → %s. Pass backend='remote' "
         "(or set HACKAGENT_BACKEND=remote) to enable remote tracking.",
         settings.db_path,

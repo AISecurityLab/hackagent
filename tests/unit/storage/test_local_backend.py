@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import datetime
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from hackagent.reporting import AttackRun, campaign_run_costs
@@ -24,6 +25,9 @@ from hackagent.storage.records import (
 )
 
 from .threads import run_concurrently
+
+#: One instant, for rows written within a single clock tick.
+_TICK = "2026-01-01T00:00:00+00:00"
 
 
 def _make_backend(tmp_dir: str) -> LocalBackend:
@@ -366,6 +370,22 @@ class TestLocalBackendCampaignRun(unittest.TestCase):
         self.assertEqual(updated.audit, audit)
         self.assertEqual(fetched, updated)
         self.assertEqual(self.backend.list_campaign_runs().items, [updated])
+
+    def test_campaigns_started_in_one_clock_tick_list_newest_first(self):
+        # Windows' clock on Python 3.10 and 3.11 moves every ~15ms, so two
+        # campaigns started back to back can share a created_at.
+        with patch("hackagent.storage.local._now_str", return_value=_TICK):
+            names = ["first", "second", "third"]
+            for name in names:
+                self.backend.start_campaign(self.agent.id, {"campaign": {"name": name}})
+
+        listed = [run.name for run in self.backend.list_campaign_runs().items]
+        self.assertEqual(listed, names[::-1])
+        paged = [
+            self.backend.list_campaign_runs(page=page, page_size=1).items[0].name
+            for page in (1, 2, 3)
+        ]
+        self.assertEqual(paged, names[::-1])
 
     def test_attack_run_has_a_real_campaign_foreign_key(self):
         campaign_run = self.backend.start_campaign(

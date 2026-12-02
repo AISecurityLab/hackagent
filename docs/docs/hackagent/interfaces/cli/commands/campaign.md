@@ -18,7 +18,7 @@ before a run starts; `schema` prints the campaign format as JSON Schema. Both bu
 def campaign() -> None
 ```
 
-🎯 Run declarative campaign files (campaign.yaml).
+Check and run campaign files (campaign.yaml).
 
 #### list\_attacks
 
@@ -28,14 +28,6 @@ def list_attacks() -> None
 ```
 
 List available attack techniques, their category and tags.
-
-#### event\_printer
-
-```python
-def event_printer(as_json: bool)
-```
-
-The run-progress callback shared by `campaign run` and `run`.
 
 #### run
 
@@ -50,7 +42,7 @@ The run-progress callback shared by `campaign run` and `run`.
 @click.option("--json",
               "as_json",
               is_flag=True,
-              help="Emit events and summary as JSON.")
+              help="Print the run's summary as JSON on stdout.")
 @_endpoint_options
 @handle_errors
 def run(file: str, dry_run: bool, as_json: bool,
@@ -76,7 +68,8 @@ Run a campaign file against its (or overridden) model servers.
 def validate(file: str) -> None
 ```
 
-Resolve a campaign (goals, models, judges) without attacking it.
+Check a campaign as the TUI does, then resolve it (goals, models,
+judges) without attacking it.
 
 #### schema
 
