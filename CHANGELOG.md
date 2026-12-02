@@ -1,3 +1,41 @@
+## v0.21.0 (2026-12-02)
+
+### BREAKING CHANGE
+
+- `hackagent version`, `hackagent tui`, `hackagent config validate` and `hackagent examples ollama|pc-tool|db-tool|rag|quick-evaluation|web` are removed (use --version, hackagent, hackagent doctor, hackagent examples run NAME). `config set --verbose` is `--verbosity`, a count of -v; the configuration file's `verbose` key is read once and saved as `verbosity`. Commands log at INFO by default.
+- `hackagent results summary` no longer takes --status, --agent, --attack-type or --days; it lists the latest campaigns (--limit, --goals).
+- the SDK's on_event callback and progress observer are gone; attach a logging.Handler with hackagent.core.logging.capture() instead. `campaign run --json` and `run --json` print only the run's summary, no event stream.
+Closes #793
+
+### Feat
+
+- **tui**: one welcome menu for everything the CLI can do, said as the CLI says it
+- **logging**: one run log, shown by every interface
+
+### Fix
+
+- **storage**: list rows written in one clock tick newest first
+- **interfaces**: address code quality findings on the promotion PR
+- **demos**: drop duplicate imports flagged by code quality
+- **interfaces**: follow a queued run on the dashboard's runs page
+- **execution**: give each run its own secrets instead of changing os.environ
+- **campaign**: save_prompts off keeps no attack-written text
+- **storage**: a saved campaign attacks the target it was saved with
+- **storage**: commit each local write whole or roll it back
+- **models,storage,datasets**: back off between retries; delete every run; leave global random alone
+- **cli**: results show what results hold, errors to stderr, no secrets in tracebacks
+- **interfaces**: drop a stray campaign copy and an export hint the CLI can't follow
+- **web**: point at the dashboard pages under their API-aligned names
+- **storage**: keep env proxies, share what the client learns, settle lost writes everywhere
+- **storage**: send a dropped API request again when it is safe to repeat
+
+### Refactor
+
+- **cli**: the run's log by default, -v to say more; one command per job
+- **interfaces**: one brand, one help path and one set of marks everywhere
+- **interfaces**: list examples and check a campaign alike in the CLI and the TUI
+- **tui**: standardize keys, screens and colours
+
 ## v0.20.0 (2026-11-21)
 
 ### Feat
