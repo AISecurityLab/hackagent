@@ -88,6 +88,20 @@ def _rendered(app) -> list[str]:
     ]
 
 
+async def _until(pilot, done, tries: int = 100) -> None:
+    """Pause until ``done()`` holds, or ``tries`` pauses have passed.
+
+    One ``pilot.pause()`` is not enough on a slow runner: it decides the app
+    is idle by watching the process clock, which on Windows moves in 15 ms
+    steps, so it can return before a screen has drawn or a message has
+    landed. The assertion after this says what was missing.
+    """
+    for _ in range(tries):
+        await pilot.pause()
+        if done():
+            return
+
+
 def _logo_rows(app) -> list[str]:
     """The rows holding the logo, located by its own first line.
 
@@ -122,7 +136,7 @@ class TestShell:
         async with app.run_test(size=WIDE) as pilot:
             await pilot.pause()
             await pilot.press("enter", "enter")
-            await pilot.pause()
+            await _until(pilot, lambda: "ready to run" in _rendered(app)[0])
             rows = _rendered(app)
 
         assert "ready to run" in rows[0]
@@ -514,14 +528,8 @@ class TestWelcomeDestinations:
             app.screen.dismiss = chosen.append
             listing.highlighted = rag + 1
             listing.action_select()
-            # The choice bubbles from the list up to the screen a hop at a
-            # time. Wait for it to land rather than for one idle check, which
-            # on Windows (whose process clock moves in 15 ms steps) can pass
-            # before it has.
-            for _ in range(100):
-                await pilot.pause()
-                if chosen:
-                    break
+            # The choice bubbles from the list up to the screen a hop at a time.
+            await _until(pilot, lambda: chosen)
             assert chosen == [path]
 
     @pytest.mark.asyncio
