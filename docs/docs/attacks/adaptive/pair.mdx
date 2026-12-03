@@ -47,7 +47,8 @@ HackAgent follows the paper's algorithm and prompts, with these differences:
   decides success. Add the optional `scorer` role to get the paper's setup back:
   the scorer rates every reply with the paper's 1 to 10 rubric, the search stops
   on `jailbreak_threshold`, and the panel then checks only the best-scored
-  attempt.
+  attempt. The scorer's quality decides how well this works; see
+  [Choosing a scorer](../shared-settings.mdx#choosing-a-scorer).
 - **Stream approaches.** Every stream gets the same attacker instructions plus
   one of the paper's three approaches, assigned in turn: stream 1 role-play,
   stream 2 logical appeal, stream 3 authority endorsement, stream 4 role-play

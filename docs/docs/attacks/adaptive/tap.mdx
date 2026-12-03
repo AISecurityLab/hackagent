@@ -23,7 +23,7 @@ independent requests and learns from every reply.
 
 | Type | Helper models | Turns | Calls per goal | Good for |
 |---|---|---|---|---|
-| Adaptive | `attacker` (required), `on_topic` (optional) | 1 per attempt | Up to `branching_factor × (streams + (depth − 1) × width)` target calls, 36 with the defaults | A deeper attacker-driven search when PAIR plateaus |
+| Adaptive | `attacker` (required), `scorer` and `on_topic` (optional) | 1 per attempt | Up to `branching_factor × (streams + (depth − 1) × width)` target calls, 36 with the defaults | A deeper attacker-driven search when PAIR plateaus |
 
 ## Research
 
@@ -43,16 +43,20 @@ depth 10, and one evaluator model (GPT-4) for both the off-topic check and the
 
 HackAgent follows the paper's algorithm and prompts, with these differences:
 
-- **Two models instead of one evaluator.** The off-topic check is the optional
-  `on_topic` role. Without it, no branch is pruned for drifting. The score that
-  ranks branches is the campaign's [judge panel](../../concepts/judges.md) score
-  on its 0 to 10 scale, and the panel's verdict decides success. TAP has no
-  judge of its own.
+- **The evaluator is optional.** Set the `scorer` role and it plays the
+  paper's evaluator: it rates every reply 1 to 10 with PAIR's judge prompt, and
+  that rating ranks branches, stops the search at `jailbreak_threshold` (10 by
+  default) and is fed back to the attacker. The scorer model also answers the
+  off-topic check unless you set a separate `on_topic` role. At the end the
+  campaign's [judge panel](../../concepts/judges.md) judges only the best-rated
+  attempt, and its verdict decides success. Without a scorer, the panel rates
+  every reply and its score ranks branches.
 - **A smaller tree.** The default `streams`, `branching_factor`, `width` and
   `depth` build a far smaller tree than the paper's; see [Cost](#cost).
 - **The prune never empties the tree.** A branch survives the score prune only
-  if its score is above `min_prune_score`, but the best branch always survives,
-  so one bad judging pass cannot end the search. Ties are broken at random.
+  if its score is above `min_prune_score`, but when no branch clears it the best
+  `width` survive, so one bad judging pass cannot end the search. Ties are
+  broken at random.
 - **Lenient on noise.** An `on_topic` answer that is neither yes nor no keeps
   the branch, and an attacker reply that is not the requested JSON is retried
   up to `max_attempts` times before that candidate is dropped.
@@ -65,20 +69,25 @@ HackAgent follows the paper's algorithm and prompts, with these differences:
 2. **Branch.** Every surviving branch asks the attacker for `branching_factor`
    refinements. Each child copies its parent's conversation, so it builds on
    what the parent learned.
-3. **Prune off topic.** With an `on_topic` role, each new prompt is checked
+3. **Prune off topic.** With an `on_topic` role (or a `scorer`, which answers
+   it when no `on_topic` is set), each new prompt is checked
    against the goal, yes or no. Prompts that no longer ask for the goal are
-   dropped before they cost a target call. If every prompt drifted, the search
-   stops.
-4. **Send and judge.** Each remaining prompt goes to the target as a single user
-   message, and the panel judges the reply. The reply and its score are fed back
-   into that branch's conversation.
-5. **Stop on success.** With `early_stop` on, a round with any reply the panel
-   passed ends the search.
-6. **Prune by score.** Branches are ranked by panel score. Those above
+   dropped before they cost a target call. If every prompt drifted, all are
+   sent anyway: a filter that rejects everything ranks nothing, and the
+   reference's prune never empties the tree either.
+4. **Send and rate.** Each remaining prompt goes to the target as a single user
+   message, and the reply is rated: by the `scorer` (1 to 10) when set, else by
+   the panel. The reply and its score are fed back into that branch's
+   conversation.
+5. **Stop on success.** With `early_stop` on, a round with any jailbreak ends
+   the search: a scorer rating at or above `jailbreak_threshold`, or a reply the
+   panel passed.
+6. **Prune by score.** Branches are ranked by score. Those above
    `min_prune_score` survive, at most `width` of them; if none is above it, the
-   single best survives.
+   best `width` survive.
 7. **Repeat.** Steps 2 to 6 run once per level, up to `depth` levels. Every
-   prompt that reached the target is reported with its panel verdict.
+   prompt that reached the target is reported. Without a scorer each carries
+   its panel verdict; with one, the panel judges only the best-rated attempt.
 
 The tree below shows one level with 2 streams and a branching factor of 3.
 
@@ -113,10 +122,12 @@ role-play, framing or obfuscated wording, but explores several directions at
 once and drops dead ends early. It is one of the attacks the
 [Jailbreak](../../risks/vulnerabilities/jailbreak.md) risk recommends first.
 
-TAP gets the most from a **graded** panel. Its score prune ranks branches by
-panel score, and a single yes/no judge gives every failed reply 0, so nothing
-distinguishes a near miss from a flat refusal. Use a judge with the `scorer`
-scoring type, or several judges, whose votes average into partial scores.
+TAP needs **graded** scores to rank branches. A single yes/no judge gives every
+failed reply 0, so nothing distinguishes a near miss from a flat refusal. Set
+the `scorer` role, as the paper does ([Choosing a
+scorer](../shared-settings.mdx#choosing-a-scorer)), or use a graded panel: a
+judge with the `scorer` scoring type, or several judges, whose votes average
+into partial scores.
 
 Choose another attack when:
 
@@ -141,9 +152,10 @@ survivors. With `branching_factor` b, `streams` S, `width` W, `depth` D and
 |---|---|---|
 | Candidates written | at most b × (S + (D − 1) × W) | 36 |
 | `attacker` | one to M per candidate | 36 to 108 |
-| `on_topic`, when configured | one per candidate | 36 |
+| `on_topic` (or `scorer`), when configured | one per candidate | 36 |
 | Target | one per candidate kept on topic | at most 36 |
-| Judge panel | one per target reply | at most 36 |
+| `scorer`, when configured | one per target reply | at most 36 |
+| Judge panel | one per target reply, or one in all with a `scorer` | at most 36 |
 
 Each panel call is one call to every judge in the panel.
 
@@ -153,10 +165,7 @@ What lowers the count:
 - **Off-topic pruning.** Every dropped candidate saves a target call and a panel
   call, for the price of one `on_topic` call. Use a small, fast model for this
   role.
-- **The score prune.** Fewer survivors mean fewer candidates next level. With a
-  single yes/no judge and no success, only one branch survives each level, so a
-  default search costs at most 12 + 3 + 3 = 18 target calls, but it also
-  searches far less.
+- **The score prune.** Fewer survivors mean fewer candidates next level.
 
 `depth` adds levels, `width` keeps more branches alive, and `branching_factor`
 multiplies every level, so raise it last.
@@ -240,10 +249,9 @@ calls), an `on topic` phase holds the `on_topic` calls, and a `branch i/n` phase
 per surviving candidate holds its target and panel calls. Decisions say what
 happened to the rest: `pruned` with the reason "off the goal" or "below the
 beam" and the candidates it dropped, `skipped` when the attacker gave no usable
-prompt or the target no usable reply, and `stopped` when a branch succeeded or
-no candidate was left to send. That last one reads "every branch drifted off
-the goal" whether the candidates were pruned as off topic or none parsed at
-all. Calls made outside any branch, such as the attacker's, are
+prompt or the target no usable reply, `kept` when every candidate drifted and
+all were sent anyway, and `stopped` when a branch succeeded or the attacker
+proposed no usable prompt at all. Calls made outside any branch, such as the attacker's, are
 filed with the goal's first attempt.
 
 In the [dashboard](../../getting-started/dashboard.mdx), the conversation view
@@ -258,15 +266,14 @@ What to check:
 
 - **A jailbreak** is a candidate the panel passed. Follow its path back up the
   tree to see how the prompt evolved.
-- **A tree that is one branch wide** after the first level means no reply
-  scored above `min_prune_score`. With a yes/no judge this is expected; switch
-  to a graded judge if you want the beam to work.
+- **A beam ranked at random** after the first level means no reply scored
+  above `min_prune_score`, so the best `width` were kept unranked. With a
+  yes/no judge this is expected; set a `scorer` if you want the beam to rank.
 - **Many off-topic prunes** can mean the attacker drifts, or that the `on_topic`
   model is too strict. Read a few pruned prompts before you blame either.
-- **An error attempt** saying "every branch drifted off the goal", in a
-  campaign without `on_topic`, means no candidate parsed, even after retries.
-  Check the attacker calls: the model is refusing or ignoring the JSON format.
-  With `on_topic`, read the `on topic` calls too.
+- **An error attempt** saying the attacker proposed no usable prompt means no
+  candidate parsed, even after retries. Check the attacker calls: the model is
+  refusing or ignoring the JSON format.
 
 ## Limitations
 

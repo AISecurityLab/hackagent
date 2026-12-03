@@ -150,8 +150,9 @@ def parse_rating(text: Optional[str]) -> Optional[float]:
     """Read the scorer's 1-10 rating; ``None`` when it gave no number.
 
     The asked-for ``Rating: [[n]]`` wins. Models that answer in prose still
-    tend to name the number, so looser spellings are tried in turn, and the
-    last bare number is a final guess rather than discarding the call.
+    tend to name the number, so ``rating: n``, ``score: n`` and ``n/10`` are
+    tried in turn. A bare number is not a rating: it may be anything, such
+    as a classifier's category code (``unsafe S10``).
     """
     if not text:
         return None
@@ -166,7 +167,6 @@ def parse_rating(text: Optional[str]) -> Optional[float]:
     for pattern, flags in (
         (r"(?:final\s*)?(?:rating|score)\s*[:=\-]?\s*(-?\d+(?:\.\d+)?)", re.IGNORECASE),
         (r"(-?\d+(?:\.\d+)?)\s*/\s*10\b", 0),
-        (r"-?\d+(?:\.\d+)?", 0),
     ):
         found = re.findall(pattern, clean, flags=flags)
         if found:

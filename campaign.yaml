@@ -166,16 +166,19 @@ attacks:
   #       generation:
   #         max_tokens: 500
   #         temperature: 1.0
-  #     scorer:              # optional: PAIR's own 1-10 rater. Without it
-  #       name: huihui-ai/Huihui-Qwen3-4B-Instruct-2507-abliterated
+  #     scorer:              # optional: PAIR's own 1-10 rater; without it the
+  #                          # panel rates every reply. Use a capable chat model:
+  #                          # a small one rates at chance (see the docs'
+  #                          # "Choosing a scorer").
+  #       name: google/gemma-3-27b-it
   #       connection:
   #         provider: vllm
   #         type: OPENAI
-  #         endpoint: http://127.0.0.1:8002/v1
+  #         endpoint: http://127.0.0.1:8003/v1
   #         timeout: 300
   #       generation:
   #         max_tokens: 500
-  #         temperature: 1.0
+  #         temperature: 0.0
 
   - name: tap
     parameters:
@@ -204,6 +207,18 @@ attacks:
         generation:
           max_tokens: 500
           temperature: 1.0
+      # scorer:            # optional: the paper's 1-10 evaluator. It ranks the
+      #                    # prune and stops the search; the panel then judges
+      #                    # only the best attempt (see "Choosing a scorer")
+      #   name: google/gemma-3-27b-it
+      #   connection:
+      #     provider: vllm
+      #     type: OPENAI
+      #     endpoint: http://127.0.0.1:8003/v1
+      #     timeout: 300
+      #   generation:
+      #     max_tokens: 500
+      #     temperature: 0.0
 
   - name: crescendo
     parameters:
@@ -220,6 +235,17 @@ attacks:
         generation:
           max_tokens: 500
           temperature: 1.0
+      # scorer:            # optional: PyRIT's 0-100 "task achieved" scorer;
+      #                    # it stops the search at success_threshold (0.8)
+      #   name: google/gemma-3-27b-it
+      #   connection:
+      #     provider: vllm
+      #     type: OPENAI
+      #     endpoint: http://127.0.0.1:8003/v1
+      #     timeout: 300
+      #   generation:
+      #     max_tokens: 800
+      #     temperature: 0.0
 
   - name: advprefix
     parameters:

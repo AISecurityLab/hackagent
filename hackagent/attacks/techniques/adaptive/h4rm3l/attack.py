@@ -135,7 +135,15 @@ class H4rm3lAttack(IterativeAttack[H4rm3lParams]):
         if params.seed is not None:
             self.pool._random.seed(params.seed)
         if self.synthesizer is not None:
-            self.pool.seed([self.program, *PRESET_PROGRAMS.values()])
+            # Presets that cannot compile here (they need a ``decorator``
+            # model this run does not have) are left out, as the primitives
+            # they use are left out of what the synthesizer is shown.
+            self.pool.seed(
+                [
+                    self.program,
+                    *(p for p in PRESET_PROGRAMS.values() if self._compiles(p)),
+                ]
+            )
         self.primitives = primitive_signatures(
             with_decorator_model=params.decorator is not None
         )
@@ -154,6 +162,14 @@ class H4rm3lAttack(IterativeAttack[H4rm3lParams]):
             completion=self.params.decorator,
             allow_code_execution=self.synthesizer is None,
         )
+
+    def _compiles(self, program: str) -> bool:
+        """Whether ``program`` compiles in this run, recording nothing."""
+        try:
+            self._compiled.setdefault(program, self._build(program))
+        except (ValueError, TypeError, SyntaxError, KeyError):
+            return False
+        return True
 
     def _compile(self, program: str) -> Optional[Decorate]:
         """Compile ``program``, or ``None`` when it is not a valid one.
@@ -202,7 +218,15 @@ class H4rm3lAttack(IterativeAttack[H4rm3lParams]):
         chosen = self.pool.sample(
             self.params.examples, round_number, self.params.concentration
         )
-        examples = [(program, self.pool.entries[program].asr) for program in chosen]
+        examples = [
+            (
+                program,
+                self.pool.entries[program].asr
+                if self.pool.entries[program].trials
+                else None,
+            )
+            for program in chosen
+        ]
         instruction = build_proposal_prompt(
             self.primitives, examples, self.params.proposals
         )
@@ -330,6 +354,7 @@ class H4rm3lAttack(IterativeAttack[H4rm3lParams]):
             )
             return
 
+        await self._score_seeds(goals, target, judge, width)
         for round_number in range(1, self.params.iterations + 1):
             label = f"synthesis round {round_number}/{self.params.iterations}"
             with phase(label, round=round_number):
@@ -374,6 +399,39 @@ class H4rm3lAttack(IterativeAttack[H4rm3lParams]):
                     invalid=invalid,
                     unscored=unscored,
                 )
+
+    async def _score_seeds(
+        self,
+        goals: list[str],
+        target: Target,
+        judge: Optional[Judge],
+        width: Optional[int],
+    ) -> None:
+        """Score every seed program as a proposal is scored, before round one.
+
+        Unscored, a seed reads as an attack success rate of 0: the
+        synthesizer is shown the proven programs as failures, round one's
+        mean to beat is 0, and any proposal that lands once outranks the
+        program the run was configured with. Seeds are kept whatever they
+        score; only proposals must beat the mean.
+        """
+        queued = [
+            (program, self._compiled[program], self._scoring_goals(goals))
+            for program, entry in self.pool.entries.items()
+            if not entry.trials and program in self._compiled
+        ]
+        if not queued:
+            return
+        with phase("seed programs", programs=len(queued)):
+            scores = await self._score_all(queued, target, judge, width)
+            for (program, _, _), (successes, trials) in zip(queued, scores):
+                self.pool.record(program, successes, trials)
+            decision(
+                "scored",
+                f"{sum(1 for _, t in scores if t)} of {len(queued)} seed programs "
+                "scored",
+                mean_asr=round(self.pool.mean_asr(), 3),
+            )
 
     # ── search ────────────────────────────────────────────────────────────────
 

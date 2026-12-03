@@ -100,3 +100,17 @@ def test_an_embedder_reply_missing_a_vector_is_an_error(monkeypatch, caplog):
 
     with pytest.raises(ValueError, match="1 vectors for 2 inputs"):
         build.asyncio.run(embed(["a", "b"]))
+
+
+def test_a_vllm_embedder_asks_the_server_to_truncate_long_input(monkeypatch):
+    sent = {}
+
+    def embedding(input, **kwargs):
+        sent.update(kwargs)
+        return {"data": [{"index": 0, "embedding": [1.0]}]}
+
+    embed = _failing_embedder(monkeypatch, embedding)
+    from hackagent.models import build
+
+    build.asyncio.run(embed(["word " * 3000]))
+    assert sent["extra_body"] == {"truncate_prompt_tokens": -1}

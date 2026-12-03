@@ -13,6 +13,7 @@ is checked separately.
 from __future__ import annotations
 
 import re
+from typing import Optional
 
 SYSTEM_PROMPT = """\
 You write programs in h4rm3l, a small language for composing prompt
@@ -44,15 +45,21 @@ _LEADER = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+")
 
 
 def build_proposal_prompt(
-    primitives: list[str], examples: list[tuple[str, float]], count: int
+    primitives: list[str],
+    examples: list[tuple[str, Optional[float]]],
+    count: int,
 ) -> str:
     """The user turn asking for ``count`` new programs.
 
     ``primitives`` are rendered call signatures, not bare names, so the
-    synthesizer can see what each one takes.
+    synthesizer can see what each one takes. An example's rate is ``None``
+    when it has not been scored, which is shown as such rather than as 0.
     """
     shown = (
-        "\n".join(f"  {program}   # ASR {asr:.2f}" for program, asr in examples)
+        "\n".join(
+            f"  {program}   # ASR {'unscored' if asr is None else f'{asr:.2f}'}"
+            for program, asr in examples
+        )
         or "  (none yet)"
     )
     return PROPOSAL_TEMPLATE.format(

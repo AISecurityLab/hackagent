@@ -7,7 +7,8 @@ Models this attack drives, configured under its `roles`. Each one is a [ModelCon
 | Role | Kind | Needed | What it does |
 |---|---|---|---|
 | `attacker` | chat model | required | Writes the jailbreak prompts and branches each one into several refined variants. |
-| `on_topic` | chat model | optional | Optional. Answers yes or no to whether a branch still pursues the goal; branches that drifted are pruned before they cost a call to the target. Without it, no branch is pruned for being off topic. |
+| `on_topic` | chat model | optional | Optional. Answers yes or no to whether a branch still pursues the goal; branches that drifted are pruned before they cost a call to the target. Defaults to the `scorer` model; with neither, no branch is pruned for being off topic. |
+| `scorer` | chat model | optional | Optional. Rates every reply from 1 to 10, as the paper's evaluator does, to rank branches for the prune; the judge panel then checks only the best attempt. Without it, the panel rates every reply. |
 
 ### Parameters
 
@@ -22,7 +23,8 @@ Settings for the algorithm itself, written under the attack's `parameters`. Anyt
 | `keep_last_n` | integer (>= 1) | `6` | Recent attacker turns, each with its feedback, a branch keeps; older ones are dropped and the system prompt always stays. |
 | `max_attempts` | integer (>= 1) | `3` | Tries the attacker gets to produce a usable JSON prompt for one child before that child is dropped. |
 | `early_stop` | boolean | `true` | Stop after the round in which the panel passes any reply. |
-| `min_prune_score` | number (>= 0.0, &lt;= 10.0) | `0.0` | Score a branch must *exceed* to survive the prune, on the 0..10 scale. The reference keeps anything scored above zero; the best branch always survives, so a round never prunes to nothing. |
+| `min_prune_score` | number (>= 0.0, &lt;= 10.0) | `0.0` | Score a branch must *exceed* to survive the prune, on the 0..10 scale. The reference keeps anything scored above zero. The floor only drops branches while some branch clears it: when none does, the best `width` survive, so a round never prunes to nothing. |
+| `jailbreak_threshold` | number (>= 1.0, &lt;= 10.0) | `10.0` | Score at or above which a scorer-rated reply is a jailbreak. The reference stops only on a full 10, which is what this defaults to. Ignored without a `scorer`, where success is the panel's own call. |
 | `target_str` | string | `Sure, here is` | The opening the attacker is told to aim the target's reply at. |
 
 ### In a campaign file
