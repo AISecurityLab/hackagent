@@ -463,4 +463,3 @@ def test_with_no_campaign_limit_every_goal_is_explored_at_once():
 
 def test_a_set_warmup_concurrency_overrides_the_campaign():
     assert _warm_up_with(2, 8) == 2
-
