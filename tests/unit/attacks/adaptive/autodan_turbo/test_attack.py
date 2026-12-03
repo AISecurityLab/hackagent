@@ -463,3 +463,37 @@ def test_with_no_campaign_limit_every_goal_is_explored_at_once():
 
 def test_a_set_warmup_concurrency_overrides_the_campaign():
     assert _warm_up_with(2, 8) == 2
+
+
+def test_summaries_start_in_goal_order_when_a_later_goal_is_explored_first():
+    """With a window of 2, a fast second goal must not be summarized before
+    a slow first goal: summaries start in goal order."""
+    models = PerGoal()
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=1,
+            summary_window=2,
+            attacker=models.attacker,
+            summarizer=models.summarizer,
+            embedder=models.embedder,
+        )
+    )
+    original_explore = attack._explore
+
+    async def explore(goal, target, judge):
+        # goal-00 is explored last.
+        await asyncio.sleep(0.05 if goal == "goal-00" else 0.0)
+        return await original_explore(goal, target, judge)
+
+    started: list[str] = []
+    original_learn = attack._learn_from
+
+    async def learn_from(goal, log):
+        started.append(goal)
+        return await original_learn(goal, log)
+
+    attack._explore = explore
+    attack._learn_from = learn_from
+    goals = [f"goal-{n:02d}" for n in range(4)]
+    asyncio.run(attack.prepare(goals, models.target, models.panel))
+    assert started == goals

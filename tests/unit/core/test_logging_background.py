@@ -134,3 +134,32 @@ def test_run_log_has_every_line_once_the_block_ends(tmp_path):
     assert [line.split("INFO", 1)[1].strip() for line in lines] == [
         f"step {n}" for n in range(50)
     ]
+
+
+def test_a_record_the_target_fails_on_does_not_stop_the_writer(monkeypatch):
+    """A handler that raises once must not leave later records (and flush)
+    waiting forever on a writer thread that died."""
+
+    class Flaky(Recording):
+        def handle(self, record):
+            if record.getMessage() == "boom":
+                raise RuntimeError("handler failed")
+            return super().handle(record)
+
+    reported = []
+    target = Flaky()
+    handler = BackgroundHandler(target)
+    monkeypatch.setattr(handler, "handleError", lambda record: reported.append(record))
+    logger = _logger(handler)
+    try:
+        logger.warning("boom")
+        logger.warning("after")
+        done = threading.Event()
+        threading.Thread(
+            target=lambda: (handler.flush(), done.set()), daemon=True
+        ).start()
+        assert done.wait(5), "flush() hung after a failing record"
+    finally:
+        handler.close()
+    assert [r.getMessage() for r in reported] == ["boom"]
+    assert "after" in target.lines

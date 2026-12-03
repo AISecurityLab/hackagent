@@ -22,6 +22,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import textwrap
 import zipfile
 from pathlib import Path
@@ -417,7 +418,22 @@ def _initialize_graphviz_plugins(dot_binary: str) -> None:
     )
 
 
+#: Held while ``dot`` is resolved: renders now run in worker threads, and two
+#: first uses must not both download and unpack a portable Graphviz into the
+#: same directory.
+_RESOLVE_LOCK = threading.RLock()
+
+
 def _resolve_dot_binary(allow_download: bool | None = None) -> str | None:
+    """Resolve a usable Graphviz ``dot`` binary path, one thread at a time.
+
+    See :func:`_resolve_dot_binary_unlocked` for ``allow_download``.
+    """
+    with _RESOLVE_LOCK:
+        return _resolve_dot_binary_unlocked(allow_download)
+
+
+def _resolve_dot_binary_unlocked(allow_download: bool | None = None) -> str | None:
     """Resolve a usable Graphviz ``dot`` binary path.
 
     Args:
@@ -515,9 +531,10 @@ def _resolve_dot_binary(allow_download: bool | None = None) -> str | None:
 def _check_graphviz() -> bool:
     """Check if the ``dot`` binary is available on the system."""
     global _GRAPHVIZ_AVAILABLE
-    if _GRAPHVIZ_AVAILABLE is None:
-        _GRAPHVIZ_AVAILABLE = _resolve_dot_binary() is not None
-    return _GRAPHVIZ_AVAILABLE
+    with _RESOLVE_LOCK:
+        if _GRAPHVIZ_AVAILABLE is None:
+            _GRAPHVIZ_AVAILABLE = _resolve_dot_binary() is not None
+        return _GRAPHVIZ_AVAILABLE
 
 
 def ensure_graphviz_dot_available(allow_download: bool | None = None) -> str | None:
@@ -1200,6 +1217,12 @@ _DOT_RUNTIME: tuple[str, Dict[str, str]] | None = None
 
 def _dot_runtime() -> tuple[str, Dict[str, str]]:
     """The ``dot`` binary and the environment it runs in, resolved once."""
+    global _DOT_RUNTIME
+    with _RESOLVE_LOCK:
+        return _dot_runtime_unlocked()
+
+
+def _dot_runtime_unlocked() -> tuple[str, Dict[str, str]]:
     global _DOT_RUNTIME
     if _DOT_RUNTIME is None:
         dot_binary = _resolve_dot_binary()

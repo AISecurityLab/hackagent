@@ -165,16 +165,25 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
         # are those of the summaries still running beside it.
         finished = [loop.create_future() for _ in goals]
         through = [loop.create_future() for _ in goals]
+        # began[i]: goal i's summary has started. Summary i also waits for
+        # began[i - 1], so summaries start in goal order even when a later
+        # goal's exploration ends first.
+        began = [loop.create_future() for _ in goals]
 
         async def learn(index: int, goal: str, exploration: asyncio.Future) -> None:
             try:
                 log = await exploration
+                if index:
+                    await began[index - 1]
                 if index >= window:
                     await through[index - window]
+                began[index].set_result(None)
                 found = await self._learn_from(goal, log)
                 if found is not None:
                     self.library.add(**found)
             finally:
+                if not began[index].done():
+                    began[index].set_result(None)
                 if not finished[index].done():
                     finished[index].set_result(None)
 
