@@ -386,6 +386,34 @@ def test_fc_draws_the_same_flowchart_without_blocking_the_loop():
     assert ticks > 10
 
 
+def test_fc_runs_a_bounded_number_of_dot_processes_at_once(monkeypatch):
+    # Every goal of a campaign may reach its render together: each dot is a
+    # process with its pipes and a large image, so only a few run at once.
+    from hackagent.attacks.techniques.static.fc import flowchart_renderer as fr
+
+    monkeypatch.setattr(fr, "_RENDERS_AT_ONCE", 3)
+    monkeypatch.setattr(fr, "_render_slots", fr.weakref.WeakKeyDictionary())
+    running = peak = 0
+
+    async def draw(dot_content):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return b"png"
+
+    monkeypatch.setattr(fr, "_arender_dot_unlimited", draw)
+
+    async def go():
+        return await asyncio.gather(
+            *(fr._arender_dot_to_png_bytes("digraph {}") for _ in range(20))
+        )
+
+    assert asyncio.run(go()) == [b"png"] * 20
+    assert peak == 3
+
+
 def test_mml_draws_its_image_in_a_worker_thread(monkeypatch):
     import threading
 

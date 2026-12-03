@@ -254,6 +254,50 @@ def test_active_clock_keeps_intervening_judging_but_not_its_slot_wait(monkeypatc
     asyncio.run(check())
 
 
+def test_active_clock_leaves_out_waits_for_an_endpoint_pool(monkeypatch):
+    """With adaptive limits every goal is admitted and waits in its
+    endpoints' pools instead: those waits are queueing too."""
+    from types import SimpleNamespace
+
+    from hackagent.models import limits
+    from hackagent.models.response import ModelResponse
+    from hackagent.orchestrator.campaign import runner
+
+    clock = [0.0]
+    monkeypatch.setattr(runner, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(limits, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    class Target:
+        async def acomplete(self, messages, **overrides):
+            clock[0] += 5
+            return ModelResponse(text="reply")
+
+    async def check():
+        limit = limits.EndpointLimits().pool_for("http://t", "t", 1)
+        target = limits.LimitedModel(Target(), limit)
+        token = runner._goal_timing.set(runner._GoalTiming(0))
+        queued = limits.on_queued.set(runner._note_queued)
+        await limit.pool.acquire()  # Another goal's call holds the slot.
+
+        async def other_goal_finishes():
+            await asyncio.sleep(0)
+            clock[0] += 20
+            limit.pool.release()
+
+        other = asyncio.create_task(other_goal_finishes())
+        try:
+            await target.acomplete([])  # Waits 20, then answers in 5.
+            await target.acomplete([])  # Answers in 5.
+            assert clock[0] == 30
+            assert runner._active_goal_elapsed() == 10
+        finally:
+            await other
+            limits.on_queued.reset(queued)
+            runner._goal_timing.reset(token)
+
+    asyncio.run(check())
+
+
 def test_a_static_target_failure_keeps_its_traced_call(tmp_path):
     def broken(messages):
         raise RuntimeError("connection reset")

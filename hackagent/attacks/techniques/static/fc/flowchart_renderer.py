@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 import threading
 import textwrap
+import weakref
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List
@@ -1172,14 +1173,36 @@ def _render_dot_to_png_bytes(dot_content: str) -> bytes:
         )
 
 
+#: Renders that may run at once on each event loop: a 600-dpi ``dot`` is a
+#: process of its own with three pipes and a large image in memory, and
+#: every goal of a campaign may reach this point together.
+_RENDERS_AT_ONCE = max(2, os.cpu_count() or 2)
+_render_slots: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+
+
+def _render_slot() -> asyncio.Semaphore:
+    """The running loop's render slots (a semaphore serves one loop only)."""
+    loop = asyncio.get_running_loop()
+    slots = _render_slots.get(loop)
+    if slots is None:
+        slots = _render_slots[loop] = asyncio.Semaphore(_RENDERS_AT_ONCE)
+    return slots
+
+
 async def _arender_dot_to_png_bytes(dot_content: str) -> bytes:
     """:func:`_render_dot_to_png_bytes` without blocking the event loop.
 
     ``dot`` runs as an asyncio subprocess reading the graph from stdin, so
-    the loop waits on it as it waits on a socket. Finding the binary (a
-    first call may download one) and building its environment run once, in
-    a worker thread.
+    the loop waits on it as it waits on a socket; at most
+    :data:`_RENDERS_AT_ONCE` run at once. Finding the binary (a first call
+    may download one) and building its environment run once, in a worker
+    thread.
     """
+    async with _render_slot():
+        return await _arender_dot_unlimited(dot_content)
+
+
+async def _arender_dot_unlimited(dot_content: str) -> bytes:
     dot_binary, env = await asyncio.to_thread(_dot_runtime)
     system = platform.system().lower()
     format_flags = ["-Tpng:quartz", "-Tpng"] if system == "darwin" else ["-Tpng"]

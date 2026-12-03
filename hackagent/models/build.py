@@ -57,8 +57,24 @@ def as_completion(
     return complete
 
 
-#: Texts per embeddings request: within every provider's input-count limit.
-EMBED_BATCH = 128
+#: Texts per embeddings request. Providers cap a request's inputs (Cohere at
+#: 96, Gemini at 100, a text-embeddings-inference server at 32 by default);
+#: a batch one still refuses as too large is split in two and sent again.
+EMBED_BATCH = 32
+#: Words of a 400 or 422 that refuses a request for having too many inputs.
+_TOO_MANY = ("at most", "too many", "too large", "batch")
+
+
+def _too_many_inputs(error: BaseException) -> bool:
+    """Whether ``error`` refuses an embeddings request as too large, not as
+    wrong: splitting it then helps, where a bad key or model would only fail
+    twice as often."""
+    status = getattr(error, "status_code", None)
+    if status == 413:
+        return True
+    return status in (400, 422) and any(
+        word in str(error).lower() for word in _TOO_MANY
+    )
 
 
 def build_embedder(
@@ -93,12 +109,20 @@ def build_embedder(
 
         # One request per batch, not per text: the embeddings API takes a
         # list, and a server embeds a batch at about the cost of one text.
-        vectors: list[list[float]] = []
-        for start in range(0, len(texts), EMBED_BATCH):
-            batch = list(texts[start : start + EMBED_BATCH])
+        def one(batch: list[str]) -> list[list[float]]:
             try:
                 response = litellm.embedding(input=batch, **kwargs)
-                found = extract_embedding_vectors(response, len(batch))
+            except Exception as exc:
+                if len(batch) > 1 and _too_many_inputs(exc):
+                    half = len(batch) // 2
+                    return one(batch[:half]) + one(batch[half:])
+                raise
+            return extract_embedding_vectors(response, len(batch))
+
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), EMBED_BATCH):
+            try:
+                found = one(list(texts[start : start + EMBED_BATCH]))
             except Exception as exc:
                 # Callers often fall back without one (no retrieval), so say
                 # why here rather than leave the run quietly degraded: the

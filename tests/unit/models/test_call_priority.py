@@ -65,3 +65,25 @@ def test_a_server_that_refuses_the_priority_is_not_sent_one_again(monkeypatch):
     assert first.text == "ok" and second.text == "ok"
     # Refused once, sent again without it, and never sent it after.
     assert sent == [priority.SETUP, None, None]
+
+
+def test_a_synchronous_call_also_drops_a_refused_priority(monkeypatch):
+    # A guardrail checked in a worker thread inherits the setup's priority.
+    sent = []
+
+    def completion(**kwargs):
+        sent.append((kwargs.get("extra_body") or {}).get("priority"))
+        if "priority" in (kwargs.get("extra_body") or {}):
+            raise RuntimeError("Got priority -1 but Priority scheduling is not enabled")
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {},
+        }
+
+    monkeypatch.setattr(litellm(), "completion", completion)
+    model = _built("vllm", "http://refuses-sync/v1")
+    with priority.priority(priority.SETUP):
+        first = model.complete(QUESTION)
+        second = model.complete(QUESTION)
+    assert first.text == "ok" and second.text == "ok"
+    assert sent == [priority.SETUP, None, None]
