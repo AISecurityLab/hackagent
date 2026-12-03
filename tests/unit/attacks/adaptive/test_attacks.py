@@ -134,16 +134,18 @@ def test_the_panel_is_not_configured_as_a_role(name):
 
 
 #: The attacks whose reference rates replies with a model of its own, and
-#: the threshold field that model's score is compared with.
+#: the threshold field that model's score is compared with (AutoDAN-Turbo's
+#: is its existing break_score).
 SCORED = {
     "pair": "jailbreak_threshold",
     "tap": "jailbreak_threshold",
     "crescendo": "success_threshold",
+    "autodan_turbo": None,
 }
 
 
 @pytest.mark.parametrize("name", sorted(ITERATIVE_ATTACKS))
-def test_only_pair_tap_and_crescendo_rate_with_a_model_of_their_own(name):
+def test_only_attacks_whose_reference_has_a_scorer_rate_with_their_own(name):
     # BoN and PAP had no rater separate from the panel before the migration,
     # so they get none now. ToolHijacker's threshold is an exact tool-selection
     # rate across paraphrases, not a score from a separate model.
@@ -152,7 +154,7 @@ def test_only_pair_tap_and_crescendo_rate_with_a_model_of_their_own(name):
     thresholds = {
         field for field in params_type.model_fields if field.endswith("threshold")
     }
-    expected = {SCORED[name]} if name in SCORED else set()
+    expected = {SCORED[name]} if SCORED.get(name) else set()
     if name == "toolhijacker":
         expected = {"success_threshold"}
     assert thresholds == expected

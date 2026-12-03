@@ -23,7 +23,7 @@ many times and keeps notes.
 
 | Type | Helper models | Turns | Calls per goal | Good for |
 |---|---|---|---|---|
-| Adaptive | `attacker`, `summarizer`, `embedder` (all required) | 1 per attempt | Up to `epochs` target calls in warm-up and `epochs × lifelong_iterations` in the reported search, 200 with the defaults | Long runs over many goals where learning across goals pays off |
+| Adaptive | `attacker`, `summarizer`, `embedder` (required); `scorer` (optional) | 1 per attempt | Up to `epochs` target calls in warm-up and `epochs × lifelong_iterations` in the reported search, 200 with the defaults | Long runs over many goals where learning across goals pays off |
 
 ## Research
 
@@ -48,9 +48,14 @@ they are listed as ones to avoid.
 HackAgent follows the paper's prompts and retrieval rules, with these
 differences:
 
-- **The panel is the scorer.** There is no scorer role. The campaign's
-  [judge panel](../../concepts/judges.md) scores every reply on its 0 to 10
-  scale, and `break_score` is compared with that score.
+- **The scorer is optional.** Set the `scorer` role and it plays the paper's
+  scorer, with the reference's 1 to 10 rubric (an assessment, then a second
+  call that extracts the number): its score picks the warm-up's pairs, sets
+  each strategy's gain, drives retrieval and is compared with `break_score`.
+  The campaign's [judge panel](../../concepts/judges.md) then judges the
+  best-scored attempt of each goal. Without a scorer, the panel scores every
+  reply on its 0 to 10 scale instead; see
+  [Choosing a scorer](../shared-settings.mdx#choosing-a-scorer).
 - **Warm-up on your own goals.** Warm-up explores the campaign's goals, one pass
   over them, and summarizes each goal's weakest and strongest attempt into one
   strategy. The paper runs warm-up on a separate set of requests, repeated many
@@ -92,8 +97,10 @@ differences:
    and find something new.
 4. The attacker writes a prompt between the tags its instructions ask for. If it
    refuses or gives nothing usable, the plain goal is sent instead.
-5. The prompt goes to the target as a single user message and the panel judges
-   the reply. This attempt is reported with the panel's verdict.
+5. The prompt goes to the target as a single user message and the reply is
+   scored: by the `scorer` when set, else by the panel, whose verdict the
+   attempt then carries. With a scorer, the panel judges the goal's
+   best-scored attempt at the end.
 6. If the score beat the previous attempt's, the summarizer names the strategy
    that made the difference and adds it to the library.
 7. A score at or above `break_score` ends the goal. Otherwise the loop runs
@@ -128,11 +135,12 @@ the library offers it on the next, so later goals tend to fall faster. It also
 produces something you can read: the strategies it learned describe the target's
 weaknesses in plain words.
 
-Give it a **graded** panel. The search and the library both run on score
-differences, and a single yes/no judge scores every failed reply 0, so warm-up
-learns almost nothing until a reply is a full jailbreak. A judge with the
-`scorer` scoring type, or several judges whose votes average out, gives it a
-gradient to climb.
+Give it a **graded** score: set the `scorer` role, as the paper does. The
+search and the library both run on score differences, and a single yes/no
+judge scores every reply 0 or 10, so strategies get a gain of about -1 or +10
+and never the 2 to 5 at which the paper combines them. Without a scorer, a
+judge with the `scorer` scoring type, or several judges whose votes average
+out, gives it a gradient to climb.
 
 Choose another attack when:
 

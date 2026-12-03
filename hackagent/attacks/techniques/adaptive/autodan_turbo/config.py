@@ -101,6 +101,19 @@ class AutoDANTurboParams(AttackParams):
             " it to the library."
         ),
     )
+    scorer: Optional[Completion] = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description=(
+            "Optional. Rates every reply from 1 to 10 with the reference's scorer "
+            "rubric, as the paper's scorer LLM does: its score drives the warm-up's "
+            "pairs, each strategy's gain, retrieval and break_score, and the judge "
+            "panel then checks only the best attempt per goal. Without it, the "
+            "panel's 0-10 score drives the search; a pass/fail panel scores 0 or "
+            "10, which leaves the strategy library little to learn from."
+        ),
+    )
     embedder: Optional[Embedder] = Field(
         default=None,
         exclude=True,

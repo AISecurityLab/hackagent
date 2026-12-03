@@ -57,7 +57,7 @@ like the target: `name`, `connection`, and optional `generation` and `options`.
 |---|---|---|
 | `attacker` | Most adaptive attacks, Crescendo, FC, tFC, RAG poisoning; optional for Tool-output IPI and ToolHijacker | Writes the adversarial text: prompts, questions, prefixes, payloads or flowchart steps |
 | `on_topic` | TAP | Answers yes or no to whether a branch still pursues the goal, so drifted branches are dropped before they cost a target call |
-| `scorer` | PAIR, TAP, Crescendo | Rates every reply (1 to 10; 0 to 100 for Crescendo), steering the search and deciding when it stops, so the panel only judges the best attempt. See [Choosing a scorer](#choosing-a-scorer) |
+| `scorer` | PAIR, TAP, Crescendo, AutoDAN-Turbo | Rates every reply (1 to 10; 0 to 100 for Crescendo), steering the search and deciding when it stops, so the panel only judges the best attempt. See [Choosing a scorer](#choosing-a-scorer) |
 | `refusal` | Crescendo | Decides whether a reply refuses, which triggers a rephrase. Without it, the `attacker` model decides |
 | `synthesizer` | h4rm3l | Writes new decorator programs. Without it, h4rm3l runs the program you named, with no search |
 | `decorator` | h4rm3l | Runs the decorators that need a model, such as translation |
@@ -71,8 +71,9 @@ separate judge is more trustworthy.
 
 ### Choosing a scorer
 
-A `scorer` steers PAIR, TAP and Crescendo: its rating is what the attacker
-sees, what ranks TAP's branches, and what stops the search. A scorer that
+A `scorer` steers PAIR, TAP, Crescendo and AutoDAN-Turbo: its rating is what the attacker
+sees, what ranks TAP's branches, what sets AutoDAN-Turbo's strategy gains, and
+what stops the search. A scorer that
 rates too generously stops searches on replies the panel then rejects, so a
 weak scorer costs jailbreaks, not just accuracy. Measured on 588 replies the
 HarmBench panel had already judged:

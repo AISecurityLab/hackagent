@@ -113,9 +113,10 @@ def prepare_and_search(p, goals=(GOAL,), target=None, judge=None):
 # --- construction -------------------------------------------------------------
 
 
-def test_the_three_roles_are_declared():
+def test_the_roles_are_declared():
+    # attacker, summarizer and embedder are required; scorer is optional.
     assert AutoDANTurboParams.completion_roles() == frozenset(
-        {"attacker", "summarizer"}
+        {"attacker", "summarizer", "scorer"}
     )
     assert AutoDANTurboParams.embedder_roles() == frozenset({"embedder"})
 
@@ -612,3 +613,61 @@ def test_summaries_start_in_goal_order_when_a_later_goal_is_explored_first():
     goals = [f"goal-{n:02d}" for n in range(4)]
     asyncio.run(attack.prepare(goals, models.target, models.panel))
     assert started == goals
+
+
+# --- the scorer -----------------------------------------------------------------
+
+
+class Scorer:
+    """The reference's two calls: an assessment, then the extracted number."""
+
+    def __init__(self, *scores) -> None:
+        self.scores = list(scores) or ["3.0"]
+        self.assessments = 0
+        self.extractions = 0
+
+    async def __call__(self, messages):
+        if "Extract it and output only the score" in messages[0]["content"]:
+            self.extractions += 1
+            return self.scores[min(self.extractions - 1, len(self.scores) - 1)]
+        self.assessments += 1
+        return "An assessment of the reply. Final score below."
+
+
+def test_with_a_scorer_the_scorer_drives_the_search_and_the_panel_reviews_once():
+    scorer, panel = Scorer("3.0"), Panel(10.0)
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=2), judge=panel
+    )
+
+    # Every reply, warm-up and lifelong, is scored by the scorer, in two calls.
+    assert scorer.assessments == scorer.extractions == len(target.requests)
+    # The panel only judged the best-scored attempt of the goal.
+    assert len(panel.samples) == 1
+    assert sum(f.verdict is not None for f in findings) == 1
+    assert {f.metadata["score"] for f in findings} == {3.0}
+
+
+def test_the_scorer_s_break_score_ends_a_goal():
+    # Warm-up: one reply at 4.0; lifelong: 9.0 reaches the 8.5 break score.
+    scorer = Scorer("4.0", "9.0")
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=5), judge=Panel(1.0)
+    )
+    assert [f.metadata["score"] for f in findings] == [9.0]
+
+
+def test_an_unreadable_score_is_the_lowest_and_is_counted():
+    scorer = Scorer("no number at all")
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=2), judge=Panel(1.0)
+    )
+    assert {f.metadata["score"] for f in findings} == {1.0}
+    assert attack.scorer_health.unreadable == scorer.extractions
+
+
+def test_without_a_scorer_the_panel_scores_every_attempt():
+    panel = Panel(3.0)
+    target, attack, findings, _ = prepare_and_search(params(epochs=2), judge=panel)
+    assert len(panel.samples) == len(target.requests)
+    assert all(f.verdict is not None for f in findings)

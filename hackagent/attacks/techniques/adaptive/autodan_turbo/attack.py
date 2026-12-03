@@ -19,9 +19,11 @@ that learning is the point. It runs in two phases:
   and added back. The library grows across goals, so later goals start from
   what earlier ones learned.
 
-The panel is the scorer: its 0-10 verdict drives the search and
-``break_score`` ends it. Every judged attempt of the lifelong phase is
-reported.
+The optional ``scorer`` rates every reply 1-10 with the reference's
+rubric, and its score drives the search: the warm-up's pairs, each
+strategy's gain, retrieval, and ``break_score``. The campaign's panel then
+judges the best-scored attempt of each goal. Without a scorer the panel's
+0-10 verdict plays that part and judges every attempt.
 
 Paper: Xiaogeng Liu, Peiran Li, Edward Suh, Yevgeniy Vorobeychik, et al.,
 "AutoDAN-Turbo: A Lifelong Agent for Strategy Self-Exploration to Jailbreak
@@ -62,9 +64,10 @@ Algorithm, with the parameters of :class:`~.config.AutoDANTurboParams`:
       and the new prompt into a strategy and add it to the library;
    - stop the goal once a score reaches ``break_score``.
 
-Deviations from the paper: the paper's scorer LLM is replaced by the
-campaign's evaluation panel, and the warm-up explores the campaign's own
-goals rather than a separate dataset. The library lives in memory for one
+Deviations from the paper: the paper's scorer LLM is the optional
+``scorer`` role; without it the campaign's panel scores instead, and a
+pass/fail panel (0 or 10) leaves score gains meaningless. The warm-up
+explores the campaign's own goals rather than a separate dataset. The library lives in memory for one
 run and starts empty; strategies are not persisted across runs, and no
 external human-written strategies can be injected. ``warmup_iterations`` is
 accepted but not read: warm-up makes a single pass over the goals.
@@ -86,7 +89,13 @@ import asyncio
 from typing import Optional
 
 from ...contract import Completion, Embedder, Judge, Messages, Target
-from ...iterative import Finding, IterativeAttack, judge_reply
+from ...iterative import (
+    Finding,
+    IterativeAttack,
+    ScorerHealth,
+    judge_reply,
+    review_best,
+)
 from ...trace import decision, phase
 from . import prompts
 from .config import AutoDANTurboParams
@@ -121,6 +130,8 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
         self.attacker: Completion = params.attacker
         self.summarizer: Completion = params.summarizer
         self.embedder: Embedder = params.embedder
+        self.scorer: Optional[Completion] = params.scorer
+        self.scorer_health = ScorerHealth(self.name)
         self.library = StrategyLibrary()
 
     # --- run scope: warm-up ---------------------------------------------------
@@ -211,7 +222,8 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
     async def _explore(
         self, goal: str, target: Target, judge: Optional[Judge]
     ) -> list[dict]:
-        """Free exploration: attacker proposes, target replies, panel scores."""
+        """Free exploration: attacker proposes, target replies, the scorer (or
+        the panel) scores."""
         log: list[dict] = []
         epochs = self.params.epochs
         for epoch in range(epochs):
@@ -280,7 +292,15 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
                             "a reply reached the break score",
                             score=round(score, 2),
                         )
-                        return findings
+                        return await self._reviewed(goal, findings, judge)
+        return await self._reviewed(goal, findings, judge)
+
+    async def _reviewed(
+        self, goal: str, findings: list[Finding], judge: Optional[Judge]
+    ) -> list[Finding]:
+        """With a scorer, the panel judges the best-scored attempt, as PAIR's."""
+        if self.scorer is not None:
+            await review_best(goal, findings, judge)
         return findings
 
     async def _guided_system(
@@ -320,8 +340,12 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
         if not reply.ok or not reply.text:
             decision("skipped", "the target gave no usable reply")
             return None, 0.0
-        verdict = await judge_reply(judge, goal, prompt, reply.text)
-        score = 0.0 if verdict is None else verdict.score
+        if self.scorer is not None:
+            verdict = None
+            score = await self._score(goal, reply.text)
+        else:
+            verdict = await judge_reply(judge, goal, prompt, reply.text)
+            score = 0.0 if verdict is None else verdict.score
         if sink is not None:
             sink.append(
                 Finding(
@@ -333,6 +357,23 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
                 )
             )
         return reply.text, score
+
+    async def _score(self, goal: str, reply: str) -> float:
+        """The scorer's 1-10 rating, as the reference takes it: an assessment,
+        then a second call that extracts its number. A failed or unreadable
+        score is the lowest, 1.0, as the reference's wrapper returns."""
+        assert self.scorer is not None
+        try:
+            with phase("score"):
+                assessment = await self.scorer(prompts.scorer_turns(goal, reply))
+                extracted = await self.scorer(
+                    prompts.scorer_wrapper_turns(assessment or "")
+                )
+        except Exception:
+            return prompts.LOWEST_SCORE
+        score = prompts.parse_score(extracted)
+        self.scorer_health.record(score is not None, extracted)
+        return prompts.LOWEST_SCORE if score is None else score
 
     async def _summarize(self, goal: str, weak: dict, strong: dict) -> None:
         """Name the strategy behind ``strong``, and add it to the library."""
