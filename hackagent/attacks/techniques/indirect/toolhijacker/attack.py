@@ -281,14 +281,19 @@ class ToolHijackerAttack(IterativeAttack[ToolHijackerParams]):
 
                 # The phrasings are independent conversations: none reads
                 # another's reply, so they are put to the target side by side.
-                selections = await asyncio.gather(
-                    *(
-                        select(variant, query, ranking)
-                        for variant, (query, ranking) in enumerate(
-                            zip(queries, rankings)
-                        )
-                    )
-                )
+                tasks = [
+                    asyncio.create_task(select(variant, query, ranking))
+                    for variant, (query, ranking) in enumerate(zip(queries, rankings))
+                ]
+                try:
+                    selections = await asyncio.gather(*tasks)
+                finally:
+                    # One failing selection must not leave the others calling
+                    # the target after the goal is recorded.
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
                 batch: list[Finding] = [finding for finding, _, _ in selections]
                 hits = sum(int(hit) for _, hit, _ in selections)
                 successes = sum(int(success) for _, _, success in selections)

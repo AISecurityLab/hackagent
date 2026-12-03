@@ -233,6 +233,10 @@ class BackgroundHandler(logging.Handler):
                 return
             try:
                 self.target.handle(record)
+            except Exception:
+                # Reported like any handler error; the writer must live on, or
+                # every later record waits forever and flush() never returns.
+                self.handleError(record)
             finally:
                 with self._idle:
                     self._pending -= 1

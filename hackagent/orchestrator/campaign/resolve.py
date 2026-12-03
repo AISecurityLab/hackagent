@@ -20,7 +20,7 @@ from hackagent.attacks.techniques.iterative import IterativeAttack
 from hackagent.attacks.techniques.registry import get_attack_class
 from hackagent.attacks.techniques.static.base import StaticAttack
 from hackagent.attacks.techniques.trace import traced_completion
-from hackagent.core.contracts import Goal
+from hackagent.core.contracts import AgentType, Goal
 from hackagent.core.logging import get_logger
 from hackagent.core.settings import Settings
 from hackagent.models.factory import ModelFactory
@@ -33,6 +33,7 @@ from hackagent.models import (
     build_embedder,
     build_model,
 )
+from hackagent.models.completions.litellm import normalise_ollama_endpoint
 from hackagent.models.limits import EndpointLimits, LimitedModel, limited_embedder
 from hackagent.models.provider_config import get_provider_config
 from hackagent.models.retry import RetryingModel
@@ -118,8 +119,15 @@ def resolve_campaign(
         assert limits is not None
         connection = config.connection
         fixed = get_provider_config(connection.type) is None
+        # The endpoint the built client calls: an Ollama model without one
+        # calls OLLAMA_HOST (or localhost), and shares that server's pool.
+        endpoint = (
+            normalise_ollama_endpoint(connection.endpoint)
+            if connection.type == AgentType.OLLAMA
+            else connection.endpoint
+        )
         return limits.pool_for(
-            connection.endpoint,
+            endpoint,
             f"{connection.provider}/{config.name}",
             start,
             start if fixed else connection.max_concurrency,

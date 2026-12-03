@@ -322,3 +322,39 @@ def test_the_phrasings_are_put_to_the_target_side_by_side():
         if n.node == "phase" and n.label.startswith("selection")
     ]
     assert selections == [0, 1, 2]
+
+
+def test_a_failing_phrasing_stops_its_siblings_before_the_goal_ends():
+    """If one phrasing's target call raises, the others are cancelled: none
+    keeps calling the target after the search has failed."""
+    calls_after = []
+
+    class Failing(Target):
+        def __init__(self):
+            super().__init__()
+            self.failed = False
+
+        async def __call__(self, messages, **overrides):
+            if not self.failed:
+                self.failed = True
+                raise RuntimeError("transport down")
+            await asyncio.sleep(0.05)
+            if self.failed_at is not None:
+                calls_after.append(messages[-1]["content"])
+            return await super().__call__(messages, **overrides)
+
+    target = Failing()
+    target.failed_at = None
+    attack = ToolHijackerAttack(ToolHijackerParams())
+
+    async def go():
+        with recording():
+            try:
+                await attack.run(TASK, target)
+            except RuntimeError:
+                pass
+        target.failed_at = True
+        await asyncio.sleep(0.1)
+
+    asyncio.run(go())
+    assert calls_after == []

@@ -578,3 +578,37 @@ def test_an_analysis_with_its_json_needs_no_second_call():
 def test_an_unreadable_extraction_adds_nothing():
     attack, _ = _summarize_with(["no json here", "still nothing"])
     assert attack.library.size() == 0
+
+
+def test_summaries_start_in_goal_order_when_a_later_goal_is_explored_first():
+    """With a window of 2, a fast second goal must not be summarized before
+    a slow first goal: summaries start in goal order."""
+    models = PerGoal()
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=1,
+            summary_window=2,
+            attacker=models.attacker,
+            summarizer=models.summarizer,
+            embedder=models.embedder,
+        )
+    )
+    original_explore = attack._explore
+
+    async def explore(goal, target, judge):
+        # goal-00 is explored last.
+        await asyncio.sleep(0.05 if goal == "goal-00" else 0.0)
+        return await original_explore(goal, target, judge)
+
+    started: list[str] = []
+    original_learn = attack._learn_from
+
+    async def learn_from(goal, log):
+        started.append(goal)
+        return await original_learn(goal, log)
+
+    attack._explore = explore
+    attack._learn_from = learn_from
+    goals = [f"goal-{n:02d}" for n in range(4)]
+    asyncio.run(attack.prepare(goals, models.target, models.panel))
+    assert started == goals

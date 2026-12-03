@@ -445,3 +445,33 @@ def test_mml_draws_its_image_in_a_worker_thread(monkeypatch):
     [messages] = asyncio.run(MMLAttack(MMLParams()).generate(GOAL))
     assert threads and threads[0] is not threading.main_thread()
     assert messages[-1]["content"]
+
+
+def test_graphviz_is_resolved_by_one_thread_at_a_time(monkeypatch):
+    """Renders run in worker threads; two first uses must not both download
+    and unpack Graphviz at once."""
+    import threading
+    import time
+
+    from hackagent.attacks.techniques.static.fc import flowchart_renderer as fr
+
+    inside = peak = 0
+    guard = threading.Lock()
+
+    def slow_resolve(allow_download=None):
+        nonlocal inside, peak
+        with guard:
+            inside += 1
+            peak = max(peak, inside)
+        time.sleep(0.02)
+        with guard:
+            inside -= 1
+        return "/usr/bin/dot"
+
+    monkeypatch.setattr(fr, "_resolve_dot_binary_unlocked", slow_resolve)
+    threads = [threading.Thread(target=fr._resolve_dot_binary) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert peak == 1

@@ -86,3 +86,33 @@ def test_limits_adapt_unless_a_campaign_fixes_them():
     }
     # Each starts at its role's configured concurrency (1 by default) and grows.
     assert pools == {"http://127.0.0.1:8000/v1": 1, "http://127.0.0.1:8001/v1": 1}
+
+
+def test_ollama_models_share_the_server_their_client_calls(monkeypatch):
+    """An Ollama model without an endpoint calls OLLAMA_HOST (or localhost):
+    it shares that server's pool with one that names it."""
+    from hackagent.core.settings import OLLAMA_BASE_URL_ENV_VARS
+
+    for name in OLLAMA_BASE_URL_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OLLAMA_HOST", "http://localhost:11434")
+    ollama = lambda name, endpoint=None: {  # noqa: E731
+        "name": name,
+        "connection": {
+            "provider": "ollama",
+            "type": "OLLAMA",
+            **({"endpoint": endpoint} if endpoint else {}),
+        },
+    }
+    resolved = _resolve(
+        target=ollama("llama3.2"),
+        evaluation={
+            "judges": [
+                {
+                    **ollama("judge", "http://localhost:11434/api"),
+                    "scoring": {"type": "harmbench"},
+                }
+            ]
+        },
+    )
+    assert list(resolved.limits.limits) == ["http://localhost:11434"]
