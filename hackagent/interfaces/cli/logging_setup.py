@@ -59,6 +59,7 @@ from hackagent.interfaces.palette import (
 )
 from hackagent.core.logging import (
     CAMPAIGN_LOGGER,
+    BackgroundHandler,
     CLIENT_RETRY_LOGGERS,
     LEVEL_WIDTH,
     PlainFormatter,
@@ -292,12 +293,56 @@ def _handler(level: int = logging.NOTSET) -> logging.Handler:
     if logs_to_terminal():
         handler: logging.Handler = LogLineHandler(Console(stderr=True))
     else:
-        # A file or a pipe: one plain line per record, as vLLM writes.
-        handler = logging.StreamHandler(sys.stderr)
-        handler.setFormatter(PlainFormatter())
+        # A file or a pipe: one plain line per record, as vLLM writes, from a
+        # thread of its own, since a log file is often on a network
+        # filesystem and the campaign's event loop logs.
+        handler = _ToPlainWriter(_plain_writer())
     handler.setLevel(level)
     handler.hackagent_cli = True  # type: ignore[attr-defined]
     return handler
+
+
+#: The one writer of every plain CLI handler: the package's lines and other
+#: libraries' then leave in the order they were logged, from one thread.
+_writer: Optional[BackgroundHandler] = None
+
+
+def _plain_writer() -> BackgroundHandler:
+    """The shared writer to the current ``sys.stderr``, made on first use."""
+    global _writer
+    if _writer is None or getattr(_writer.target, "stream", None) is not sys.stderr:
+        stream = logging.StreamHandler(sys.stderr)
+        stream.setFormatter(PlainFormatter())
+        _writer = BackgroundHandler(stream)
+    return _writer
+
+
+class _ToPlainWriter(logging.Handler):
+    """A plain CLI handler: its own level and filters, then the shared
+    writer (:func:`_plain_writer`), so two loggers' lines keep their order."""
+
+    def __init__(self, writer: BackgroundHandler) -> None:
+        super().__init__()
+        self.writer = writer
+
+    @property
+    def target(self) -> logging.Handler:
+        """The handler that formats and writes: a stream to stderr."""
+        return self.writer.target
+
+    def emit(self, record: logging.LogRecord) -> None:  # noqa: D102
+        self.writer.emit(record)
+
+    def flush(self) -> None:
+        """Wait until every record queued so far is written."""
+        self.writer.flush()
+
+
+def flush_logs() -> None:
+    """Write out the log lines still queued, before something else (an
+    error message) is written to stderr directly."""
+    if _writer is not None:
+        _writer.flush()
 
 
 def _route_other_loggers() -> None:

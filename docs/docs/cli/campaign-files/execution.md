@@ -35,6 +35,7 @@ How much work may be in flight at once, shared by every attack.
 | `attack` | integer (>= 1) | `1` | How many goals may be generating requests at the same time. |
 | `target` | integer (>= 1) | `1` | How many requests may be waiting on the target at the same time. |
 | `judge` | integer (>= 1) | `1` | How many replies may be judged at the same time. |
+| `adaptive` | boolean | `true` | Let each model endpoint's limit follow its load instead of the fixed numbers above, which become the starting limits: every goal is admitted, and each endpoint's limit rises while its server has room and falls when it queues or answers 429/503. A server publishing metrics (vLLM, SGLang, TGI, llama.cpp) is read directly; any other endpoint is judged from its replies. Cap an endpoint with its connection's `max_concurrency`. On by default; `false` keeps the fixed numbers as hard limits. |
 
 ## `execution.retries` {#retryspec}
 

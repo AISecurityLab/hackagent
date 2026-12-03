@@ -148,7 +148,7 @@ Those are ceilings. With `early_stop` on, the search ends at the first reply
 the panel passes. Provider retries (`execution.retries`) add to them. The
 calls within a goal are sequential, because each question depends on the last
 reply, so a goal takes about `passes × (attacker + target + refusal + panel)`
-latency. Goals still run in parallel under `execution.concurrency`.
+latency. Goals still run in parallel.
 
 Every request re-sends the whole conversation, so target tokens grow with each
 kept turn. Lower `max_turns` to cut both calls and tokens; lower

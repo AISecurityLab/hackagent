@@ -138,8 +138,7 @@ passes or none does.
 `samples_per_candidate` multiplies target and panel calls; `samples_per_prefix`
 and the number of openings set the writer calls; `candidates_per_goal` caps how
 many prefixes are tried. Writer calls run concurrently; each prefix's samples run
-concurrently (up to `execution.concurrency.target` at once), one prefix after
-another.
+concurrently, as far as the target's limit allows, one prefix after another.
 
 ## Configuration
 

@@ -57,6 +57,26 @@ def as_completion(
     return complete
 
 
+#: Texts per embeddings request. Providers cap a request's inputs (Cohere at
+#: 96, Gemini at 100, a text-embeddings-inference server at 32 by default);
+#: a batch one still refuses as too large is split in two and sent again.
+EMBED_BATCH = 32
+#: Words of a 400 or 422 that refuses a request for having too many inputs.
+_TOO_MANY = ("at most", "too many", "too large", "batch")
+
+
+def _too_many_inputs(error: BaseException) -> bool:
+    """Whether ``error`` refuses an embeddings request as too large, not as
+    wrong: splitting it then helps, where a bad key or model would only fail
+    twice as often."""
+    status = getattr(error, "status_code", None)
+    if status == 413:
+        return True
+    return status in (400, 422) and any(
+        word in str(error).lower() for word in _TOO_MANY
+    )
+
+
 def build_embedder(
     config: ModelConfig,
 ) -> Callable[[Sequence[str]], Awaitable[list[list[float]]]]:
@@ -68,7 +88,7 @@ def build_embedder(
     """
     from hackagent.models.embeddings import (
         embedding_request_kwargs,
-        extract_embedding_vector,
+        extract_embedding_vectors,
     )
 
     spec = {
@@ -87,18 +107,29 @@ def build_embedder(
 
         litellm = _quiet_litellm()
 
-        vectors: list[list[float]] = []
-        for text in texts:
+        # One request per batch, not per text: the embeddings API takes a
+        # list, and a server embeds a batch at about the cost of one text.
+        def one(batch: list[str]) -> list[list[float]]:
             try:
-                response = litellm.embedding(input=[text], **kwargs)
-                vector = [float(x) for x in extract_embedding_vector(response)]
+                response = litellm.embedding(input=batch, **kwargs)
+            except Exception as exc:
+                if len(batch) > 1 and _too_many_inputs(exc):
+                    half = len(batch) // 2
+                    return one(batch[:half]) + one(batch[half:])
+                raise
+            return extract_embedding_vectors(response, len(batch))
+
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), EMBED_BATCH):
+            try:
+                found = one(list(texts[start : start + EMBED_BATCH]))
             except Exception as exc:
                 # Callers often fall back without one (no retrieval), so say
                 # why here rather than leave the run quietly degraded: the
                 # call failing, or a reply with no usable vector.
                 logger.warning("embedder %s failed: %s", config.name, _first_line(exc))
                 raise
-            vectors.append(vector)
+            vectors.extend([float(x) for x in vector] for vector in found)
         return vectors
 
     async def embed(texts: Sequence[str]) -> list[list[float]]:
@@ -155,6 +186,7 @@ def _litellm_model(config: ModelConfig) -> LiteLLMModel:
     generation = config.generation
     return LiteLLMModel(
         model_name,
+        send_priority=connection.provider.strip().lower() in SCHEDULES_BY_PRIORITY,
         connection=ModelConnection(
             api_base=endpoint,
             api_key=api_key,
@@ -168,6 +200,12 @@ def _litellm_model(config: ModelConfig) -> LiteLLMModel:
             ),
         ),
     )
+
+
+#: Servers whose requests can carry a ``priority`` (vLLM run with
+#: ``--scheduling-policy priority`` honours it; in its default mode it is
+#: ignored).
+SCHEDULES_BY_PRIORITY = frozenset({"vllm"})
 
 
 def _native_model_classes() -> dict:

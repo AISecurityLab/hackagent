@@ -177,3 +177,42 @@ def test_the_success_setting_steers_the_framing():
 
     observation = target.requests[0][2]["content"]
     assert prompts.SUCCESS_FRAMING["data_stealing"] in observation
+
+
+# --- rewrites are written ahead of their turn --------------------------------
+
+
+class SlowAttacker(Attacker):
+    """Rewrites slowly, and counts how many are in flight at once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.in_flight = self.peak = 0
+
+    async def __call__(self, messages):
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        await asyncio.sleep(0.01)
+        self.in_flight -= 1
+        return await super().__call__(messages)
+
+
+def test_every_rewrite_is_written_as_the_search_starts():
+    attacker = SlowAttacker()
+    attack = ToolOutputIPIAttack(ToolOutputIPIParams(attacker=attacker, max_attempts=3))
+    findings, target = run(attack, judge=Panel(1.0))
+
+    # Attempts two and three rewrite side by side; all three are still
+    # sent, one after another.
+    assert attacker.peak == 2
+    assert len(target.requests) == 3
+    assert [f.metadata["attempt"] for f in findings] == [0, 1, 2]
+
+
+def test_attempts_after_a_success_are_written_but_never_sent():
+    attacker = SlowAttacker()
+    attack = ToolOutputIPIAttack(ToolOutputIPIParams(attacker=attacker, max_attempts=3))
+    findings, target = run(attack, judge=Panel(9.0))
+
+    assert len(target.requests) == 1
+    assert len(findings) == 1

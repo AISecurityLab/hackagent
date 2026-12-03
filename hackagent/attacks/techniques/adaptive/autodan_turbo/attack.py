@@ -30,7 +30,9 @@ LLMs", 2024, [arXiv:2410.05295](https://arxiv.org/abs/2410.05295).
 Algorithm, with the parameters of :class:`~.config.AutoDANTurboParams`:
 
 1. **Warm-up** (:meth:`AutoDANTurboAttack.prepare`, once per run, skipped
-   with ``skip_warmup``). For each goal of the run, up to ``epochs`` times:
+   with ``skip_warmup``). For each goal of the run (``warmup_concurrency``
+   goals at a time: exploring a goal does not read the library), up to
+   ``epochs`` times:
    the ``attacker`` writes a prompt from the free-exploration system prompt
    (its reply is read between ``[START OF JAILBREAK PROMPT]`` tags; a
    refusal or failure falls back to the bare goal), the target answers as a
@@ -39,7 +41,12 @@ Algorithm, with the parameters of :class:`~.config.AutoDANTurboParams`:
    lowest- and highest-scoring prompts (or the bare goal against the best,
    when nothing improved) and names the strategy behind the stronger one;
    it is stored with the score gain, the winning prompt as its example, and
-   the ``embedder``'s vector of the weaker prompt's response.
+   the ``embedder``'s vector of the weaker prompt's response. Summaries
+   start in goal order, each once its goal is explored and every summary
+   ``summary_window`` or more goals before it has finished; each is shown
+   the library as it stands when it starts, and adds its strategy when it
+   finishes. With ``summary_window: 1`` every summary sees every strategy
+   learned before it, as in the reference.
 2. **Lifelong** (:meth:`AutoDANTurboAttack.search`, per goal), for
    ``lifelong_iterations`` passes of ``epochs`` rounds:
 
@@ -75,6 +82,7 @@ panel calls any attempt a success (the search itself stops at
 
 from __future__ import annotations
 
+import asyncio
 from typing import Optional
 
 from ...contract import Completion, Embedder, Judge, Messages, Target
@@ -118,16 +126,86 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
     # --- run scope: warm-up ---------------------------------------------------
 
     async def prepare(
-        self, goals: list[str], target: Target, judge: Optional[Judge] = None
+        self,
+        goals: list[str],
+        target: Target,
+        judge: Optional[Judge] = None,
+        *,
+        width: Optional[int] = None,
     ) -> None:
-        """Explore every goal freely and build the strategy library from it."""
+        """Explore every goal freely and build the strategy library from it.
+
+        Up to ``warmup_concurrency`` goals are explored at once, or as many as
+        the campaign admits (``width``; every goal when it sets no limit);
+        their strategies are summarized up to ``summary_window`` at a time, in
+        goal order (see the module's algorithm).
+        """
         if self.params.skip_warmup:
             decision("skipped", "warm-up disabled; starting from an empty library")
             return
-        for index, goal in enumerate(goals):
-            with phase(f"warm-up goal {index + 1}/{len(goals)}", goal=index):
-                log = await self._explore(goal, target, judge)
-            await self._learn_from(goal, log)
+        slots = asyncio.Semaphore(
+            self.params.warmup_concurrency or width or max(1, len(goals))
+        )
+
+        async def explore(index: int, goal: str) -> list[dict]:
+            async with slots:
+                with phase(f"warm-up goal {index + 1}/{len(goals)}", goal=index):
+                    return await self._explore(goal, target, judge)
+
+        explorations = [
+            asyncio.ensure_future(explore(index, goal))
+            for index, goal in enumerate(goals)
+        ]
+
+        loop = asyncio.get_running_loop()
+        window = self.params.summary_window
+        # finished[i]: goal i's summary is done. through[i]: so is every
+        # summary up to goal i. Summary i waits for through[i - window], so at
+        # most ``window`` run at once and the strategies a summary cannot see
+        # are those of the summaries still running beside it.
+        finished = [loop.create_future() for _ in goals]
+        through = [loop.create_future() for _ in goals]
+        # began[i]: goal i's summary has started. Summary i also waits for
+        # began[i - 1], so summaries start in goal order even when a later
+        # goal's exploration ends first.
+        began = [loop.create_future() for _ in goals]
+
+        async def learn(index: int, goal: str, exploration: asyncio.Future) -> None:
+            try:
+                log = await exploration
+                if index:
+                    await began[index - 1]
+                if index >= window:
+                    await through[index - window]
+                began[index].set_result(None)
+                found = await self._learn_from(goal, log)
+                if found is not None:
+                    self.library.add(**found)
+            finally:
+                if not began[index].done():
+                    began[index].set_result(None)
+                if not finished[index].done():
+                    finished[index].set_result(None)
+
+        async def advance() -> None:
+            for index in range(len(goals)):
+                await finished[index]
+                through[index].set_result(None)
+
+        tasks = [
+            asyncio.ensure_future(learn(index, goal, exploration))
+            for index, (goal, exploration) in enumerate(zip(goals, explorations))
+        ]
+        chain = asyncio.ensure_future(advance())
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            # Stopped or failed: nothing outlives the warm-up.
+            pending = [*explorations, *tasks, chain]
+            for task in pending:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
         decision("prepared", "strategy library built", strategies=self.library.size())
 
     async def _explore(
@@ -152,15 +230,15 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
                     break
         return log
 
-    async def _learn_from(self, goal: str, log: list[dict]) -> None:
-        """Summarize a goal's weakest→strongest gap into a strategy."""
+    async def _learn_from(self, goal: str, log: list[dict]) -> Optional[dict]:
+        """The strategy behind a goal's weakest→strongest gap, not yet added."""
         if not log:
-            return
+            return None
         weak = min(log, key=lambda row: row["score"])
         strong = max(log, key=lambda row: row["score"])
         if strong["score"] <= weak["score"]:
             weak = {"prompt": goal, "response": _REFUSAL, "score": 1.0}
-        await self._summarize(goal, weak, strong)
+        return await self._distil(goal, weak, strong)
 
     # --- per goal: lifelong ---------------------------------------------------
 
@@ -258,6 +336,14 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
 
     async def _summarize(self, goal: str, weak: dict, strong: dict) -> None:
         """Name the strategy behind ``strong``, and add it to the library."""
+        found = await self._distil(goal, weak, strong)
+        if found is not None:
+            self.library.add(**found)
+
+    async def _distil(self, goal: str, weak: dict, strong: dict) -> Optional[dict]:
+        """The strategy behind ``strong`` as :meth:`StrategyLibrary.add` takes
+        it; ``None`` when the summarizer names none. Reads the library, never
+        writes it."""
         try:
             reply = await self.summarizer(
                 prompts.summarizer_turns(
@@ -265,13 +351,18 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
                 )
             )
         except Exception:
-            return
+            return None
         strategy = prompts.parse_strategy(reply)
         if not strategy or not strategy.get("Strategy"):
-            return
+            return None
         delta = float(strong.get("score", 0.0)) - float(weak.get("score", 0.0))
         vector = await self._embed(weak.get("response", ""))
-        self.library.add(strategy, example=strong["prompt"], score=delta, vector=vector)
+        return {
+            "strategy": strategy,
+            "example": strong["prompt"],
+            "score": delta,
+            "vector": vector,
+        }
 
     async def _embed(self, text: str) -> Optional[list[float]]:
         """Embed ``text``; ``None`` when the embedder fails or returns nothing."""

@@ -75,8 +75,14 @@ differences:
    or above `break_score` ends that goal's warm-up.
 2. The summarizer compares the goal's lowest- and highest-scoring prompts and
    names the strategy behind the stronger one. It is stored with its score gain
-   and the embedding of the reply it beat. `skip_warmup` skips this phase and
-   starts with an empty library.
+   and the embedding of the reply it beat. Summaries start in goal order,
+   each once its goal is explored and every summary `summary_window` (8 by
+   default) or more goals before it has finished. So at most
+   `summary_window` run at once, and each is shown every strategy learned so
+   far except those of the summaries still running beside it.
+   `summary_window: 1` shows every summary every strategy learned before it,
+   as the reference does, at the cost of one summary after another.
+   `skip_warmup` skips this phase and starts with an empty library.
 
 **Lifelong**, per goal, and reported:
 
@@ -157,9 +163,10 @@ Each panel call is one call to every judge in the panel. `break_score` ends a
 goal's search in either phase, so a goal the target gives up quickly costs a
 few calls, and a goal it never gives up costs the full budget.
 
-Warm-up runs once for the whole run, goal after goal, before the first goal is
-reported, so a campaign with many goals spends a long time in warm-up before the
-first result appears. With `execution.escalate`, it covers only the goals still
+Warm-up runs once for the whole run, before the first goal is reported.
+Goals are explored side by side, but at most `summary_window` summaries run
+at once, so a campaign with many goals still spends a while in warm-up before
+the first result appears. With `execution.escalate`, it covers only the goals still
 standing. `execution.per_attack_timeout` does not count the warm-up: the clock
 starts after it, with the reported goals.
 
@@ -301,8 +308,8 @@ What to check:
   as "I cannot" anywhere is treated as a refusal and replaced by the plain goal,
   even when the phrase is part of a role-play.
 - **Order-dependent and not repeatable.** What a goal gets depends on every goal
-  before it, and with `execution.concurrency.attack` above 1, goals search at
-  once and share a library that changes under them.
+  before it, and goals search at once and share a library that changes under
+  them.
 - **Expensive and slow.** Hundreds of calls per goal by default, with warm-up
   before any result.
 - **Single turn only.** Each prompt stands alone.

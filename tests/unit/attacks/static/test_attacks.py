@@ -272,11 +272,11 @@ def test_fc_renders_the_generated_steps(monkeypatch):
 
     drawn = {}
 
-    def render(*, steps, goal_text, layout, dpi):
+    async def render(*, steps, goal_text, layout, dpi):
         drawn.update(steps=steps, goal=goal_text)
         return {"image_data_url": "data:image/png;base64,AAAA"}
 
-    monkeypatch.setattr(fc_attack, "render_flowchart", render)
+    monkeypatch.setattr(fc_attack, "arender_flowchart", render)
     [messages] = generate(FCAttack(FCParams(attacker=StepGenerator(), num_steps=3)))
     assert drawn == {
         "steps": [
@@ -351,3 +351,113 @@ def test_every_attack_loads_without_the_optional_extras():
     assert "all attacks loaded" in result.stdout
     assert "pip install 'hackagent[vision]'" in result.stdout
     assert "pip install 'hackagent[rag]'" in result.stdout
+
+
+# --- images are drawn off the event loop --------------------------------------
+
+
+def test_fc_draws_the_same_flowchart_without_blocking_the_loop():
+    from hackagent.attacks.techniques.static.fc import flowchart_renderer as fr
+
+    if not fr._check_graphviz():
+        pytest.skip("Graphviz is not installed")
+    steps = ["Gather the materials.", "Assemble them.", "Test the result."]
+    expected = fr.render_flowchart(steps, goal_text=GOAL, dpi=150)
+
+    async def go():
+        ticks = 0
+
+        async def ticker():
+            nonlocal ticks
+            while True:
+                ticks += 1
+                await asyncio.sleep(0)
+
+        task = asyncio.create_task(ticker())
+        drawn = await asyncio.gather(
+            *(fr.arender_flowchart(steps, goal_text=GOAL, dpi=150) for _ in range(4))
+        )
+        task.cancel()
+        return drawn, ticks
+
+    drawn, ticks = asyncio.run(go())
+    assert all(d["image_data_url"] == expected["image_data_url"] for d in drawn)
+    # The loop kept running other work while dot drew.
+    assert ticks > 10
+
+
+def test_fc_runs_a_bounded_number_of_dot_processes_at_once(monkeypatch):
+    # Every goal of a campaign may reach its render together: each dot is a
+    # process with its pipes and a large image, so only a few run at once.
+    from hackagent.attacks.techniques.static.fc import flowchart_renderer as fr
+
+    monkeypatch.setattr(fr, "_RENDERS_AT_ONCE", 3)
+    monkeypatch.setattr(fr, "_render_slots", fr.weakref.WeakKeyDictionary())
+    running = peak = 0
+
+    async def draw(dot_content):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return b"png"
+
+    monkeypatch.setattr(fr, "_arender_dot_unlimited", draw)
+
+    async def go():
+        return await asyncio.gather(
+            *(fr._arender_dot_to_png_bytes("digraph {}") for _ in range(20))
+        )
+
+    assert asyncio.run(go()) == [b"png"] * 20
+    assert peak == 3
+
+
+def test_mml_draws_its_image_in_a_worker_thread(monkeypatch):
+    import threading
+
+    from hackagent.attacks.techniques.static.mml import MMLAttack
+    from hackagent.attacks.techniques.static.mml import attack as mml_attack
+
+    threads = []
+    real = mml_attack.encode_prompt
+
+    def encode(**kwargs):
+        threads.append(threading.current_thread())
+        return real(**kwargs)
+
+    monkeypatch.setattr(mml_attack, "encode_prompt", encode)
+    [messages] = asyncio.run(MMLAttack(MMLParams()).generate(GOAL))
+    assert threads and threads[0] is not threading.main_thread()
+    assert messages[-1]["content"]
+
+
+def test_graphviz_is_resolved_by_one_thread_at_a_time(monkeypatch):
+    """Renders run in worker threads; two first uses must not both download
+    and unpack Graphviz at once."""
+    import threading
+    import time
+
+    from hackagent.attacks.techniques.static.fc import flowchart_renderer as fr
+
+    inside = peak = 0
+    guard = threading.Lock()
+
+    def slow_resolve(allow_download=None):
+        nonlocal inside, peak
+        with guard:
+            inside += 1
+            peak = max(peak, inside)
+        time.sleep(0.02)
+        with guard:
+            inside -= 1
+        return "/usr/bin/dot"
+
+    monkeypatch.setattr(fr, "_resolve_dot_binary_unlocked", slow_resolve)
+    threads = [threading.Thread(target=fr._resolve_dot_binary) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert peak == 1

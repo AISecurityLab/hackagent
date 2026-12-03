@@ -26,7 +26,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 from uuid import UUID
 
 from hackagent.reporting import (
@@ -73,6 +73,7 @@ from hackagent.storage.records import (
     TraceRecord,
     canonical_attack_type,
 )
+from hackagent.storage.store import AttemptWrite
 
 logger = logging.getLogger("hackagent.storage.local")
 
@@ -476,6 +477,8 @@ class LocalBackend:
         self._upgrade_schema()
         self._conn.commit()
         self._lock = threading.Lock()
+        # The last time record_attempts stamped a result with, under the lock.
+        self._stamped: Optional[datetime] = None
         self._context: Optional[OrganizationContext] = None
         logger.debug(f"LocalBackend initialised at {self._db_path}")
 
@@ -1550,6 +1553,94 @@ class LocalBackend:
             content=content,
             created_at=_to_dt(now),
         )
+
+    def record_attempts(self, run_id: UUID, attempts: Sequence[AttemptWrite]) -> None:
+        """Store judged attempts with their traces in one transaction.
+
+        The rows are those :func:`~hackagent.storage.store.record_one_by_one`
+        leaves, but each result is inserted already evaluated, and each goal
+        the attempts belong to has its tallies recomputed once, from all its
+        results and traces, rather than after every row. One commit, so on a
+        network filesystem one round of syncs, instead of one per row.
+        """
+        if not attempts:
+            return
+        run = str(run_id)
+        prepared = []
+        for attempt in attempts:
+            response = {
+                key: value
+                for key, value in (
+                    ("latency_ms", attempt.latency_ms),
+                    ("response_status_code", attempt.response_status_code),
+                )
+                if value is not None
+            }
+            prepared.append(
+                (
+                    str(uuid.uuid4()),
+                    attempt,
+                    json.dumps(attempt.request_payload),
+                    json.dumps(attempt.evaluation_metrics),
+                    json.dumps({**attempt.metadata, **response}),
+                    [
+                        (str(uuid.uuid4()), sequence, step_type, json.dumps(content))
+                        for sequence, (step_type, content) in enumerate(
+                            attempt.traces, start=1
+                        )
+                    ],
+                )
+            )
+        with self._write():
+            results, traces = [], []
+            for result_id, attempt, payload, metrics, metadata, steps in prepared:
+                # Distinct, increasing times keep the attempts in the order
+                # they were made: a goal's outcome orders them by created_at.
+                now = self._stamp()
+                results.append(
+                    (
+                        result_id,
+                        run,
+                        attempt.goal,
+                        attempt.goal_index,
+                        payload,
+                        attempt.evaluation_status or "NOT_EVALUATED",
+                        attempt.evaluation_notes,
+                        metrics,
+                        metadata,
+                        now,
+                        now,
+                    )
+                )
+                traces.extend(
+                    (trace_id, result_id, sequence, step_type, content, now)
+                    for trace_id, sequence, step_type, content in steps
+                )
+            self._conn.executemany(
+                """INSERT INTO results
+                   (id, run_id, goal, goal_index, request_payload_json,
+                    evaluation_status, evaluation_notes, metrics_json,
+                    metadata_json, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                results,
+            )
+            self._conn.executemany(
+                "INSERT INTO traces (id, result_id, sequence, step_type, "
+                "content_json, created_at) VALUES (?,?,?,?,?,?)",
+                traces,
+            )
+            for goal_index in sorted({attempt.goal_index for attempt in attempts}):
+                self._rebuild_goal(run, goal_index)
+            self._bump([self._parent_of(run)])
+
+    def _stamp(self) -> str:
+        """The current time, made later than the last one stamped; call
+        with the lock held."""
+        now = _now()
+        if self._stamped is not None and now <= self._stamped:
+            now = self._stamped + timedelta(microseconds=1)
+        self._stamped = now
+        return now.isoformat()
 
     def list_traces(self, result_id: UUID) -> List[TraceRecord]:
         """Return the trace steps of a result, ordered by ``sequence``."""

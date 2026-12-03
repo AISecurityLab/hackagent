@@ -11,10 +11,11 @@ records a test seeded, so facade and interface tests never open SQLite.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 from uuid import UUID, uuid4
 
 from hackagent.storage.local import LocalBackend
+from hackagent.storage.store import AttemptWrite, record_one_by_one
 from hackagent.storage.records import (
     AgentRecord,
     AttackRecord,
@@ -360,6 +361,10 @@ class RecordingStore:
         )
         self.traces.setdefault(result_id, []).append(record)
         return record
+
+    def record_attempts(self, run_id: UUID, attempts: Sequence[AttemptWrite]) -> None:
+        self._note("record_attempts", run_id, len(attempts))
+        record_one_by_one(self, run_id, attempts)
 
     def list_traces(self, result_id: UUID) -> List[TraceRecord]:
         self._note("list_traces", result_id)

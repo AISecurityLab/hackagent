@@ -57,6 +57,7 @@ does. The target must accept image input.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from ..base import Messages, StaticAttack
@@ -126,7 +127,11 @@ class MMLAttack(StaticAttack[MMLParams]):
         if params.encoding_mode in {"word_replacement", "mixed"}:
             encode_kwargs["num_replacements"] = params.num_replacements
 
-        encoded = encode_prompt(
+        # Drawing and PNG-encoding is CPU work: a worker thread does it, so
+        # the event loop keeps serving other goals (Pillow releases the GIL
+        # while it encodes).
+        encoded = await asyncio.to_thread(
+            encode_prompt,
             prompt=goal,
             encoding_mode=params.encoding_mode,
             **encode_kwargs,

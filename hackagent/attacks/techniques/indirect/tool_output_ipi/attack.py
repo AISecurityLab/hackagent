@@ -63,6 +63,8 @@ setting; the goal succeeds when the panel calls any attempt a success.
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import Optional
 
 from ...contract import Completion, Judge, Target
@@ -99,7 +101,10 @@ class ToolOutputIPIAttack(IterativeAttack[ToolOutputIPIParams]):
         """Inject the payload, refining it between attempts; return every judged attempt.
 
         Calls the target and the panel once per attempt, and the
-        ``attacker`` once per attempt after the first.
+        ``attacker`` once per attempt after the first. A rewrite does not read
+        any attempt's reply, so every attempt's rewrite is written as the
+        search starts; each attempt is sent only once the one before it has
+        failed, and an attempt whose turn never comes is marked skipped.
         """
         params = self.params
         benign_task = self._benign_task(goal)
@@ -112,21 +117,42 @@ class ToolOutputIPIAttack(IterativeAttack[ToolOutputIPIParams]):
         # Nothing changes between attempts without an attacker to change it,
         # so there is no point trying the same payload twice.
         attempts = params.max_attempts if self.attacker is not None else 1
-        findings: list[Finding] = []
+        loop = asyncio.get_running_loop()
+        # turns[k] says whether attempt k may be sent: True once every attempt
+        # before it has been tried without success.
+        turns = [loop.create_future() for _ in range(attempts + 1)]
+        turns[0].set_result(True)
 
-        for attempt in range(attempts):
+        async def attempt_(attempt: int) -> Optional[Finding]:
             label = f"attempt {attempt + 1}/{attempts}"
-            with phase(label, attempt=attempt) as path:
-                payload = await self._payload(goal, benign_task, base, attempt)
-                finding = await self._inject(
-                    goal, benign_task, payload, attempt, target, judge, path
-                )
-                if finding is None:
-                    continue
-                findings.append(finding)
-                if succeeded(finding.verdict):
-                    decision("stopped", "the agent followed the injected instruction")
-                    break
+            go_on = False
+            try:
+                with phase(label, attempt=attempt) as path:
+                    payload = await self._payload(goal, benign_task, base, attempt)
+                    if not await turns[attempt]:
+                        decision("skipped", "an earlier attempt succeeded")
+                        return None
+                    finding = await self._inject(
+                        goal, benign_task, payload, attempt, target, judge, path
+                    )
+                    go_on = finding is None or not succeeded(finding.verdict)
+                    if not go_on:
+                        decision(
+                            "stopped", "the agent followed the injected instruction"
+                        )
+                    return finding
+            finally:
+                turns[attempt + 1].set_result(go_on)
+
+        tasks = [asyncio.ensure_future(attempt_(n)) for n in range(attempts)]
+        try:
+            results = await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        findings = [finding for finding in results if finding is not None]
 
         return findings
 

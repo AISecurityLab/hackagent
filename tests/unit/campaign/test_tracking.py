@@ -160,10 +160,12 @@ def test_each_result_carries_what_the_dashboard_reads():
         )
     )
 
-    created = store.create_result.call_args.args
-    assert created[4]["goal"] == "do something"
-    assert created[4]["goal_index"] == 3
-    data = store.update_result.call_args.kwargs["agent_specific_data"]
+    run_id, [write] = store.record_attempts.call_args.args
+    assert run_id == tracker.run_id
+    assert write.identity["goal"] == "do something"
+    assert write.identity["goal_index"] == 3
+    assert write.latency_ms == 42
+    data = write.metadata
     assert data["goal"] == "do something"
     assert data["goal_index"] == 3
     assert data["response_body"] == "no"

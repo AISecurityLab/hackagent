@@ -94,6 +94,7 @@ from hackagent.storage.records import (
     RunRecord,
     TraceRecord,
 )
+from hackagent.storage.store import AttemptWrite, record_one_by_one
 
 logger = logging.getLogger("hackagent.storage.remote")
 
@@ -1587,6 +1588,12 @@ class RemoteBackend:
                 f"RemoteBackend: create_trace for result {result_id} "
                 f"returned {resp.status_code}"
             )
+
+    def record_attempts(self, run_id: UUID, attempts: Sequence[AttemptWrite]) -> None:
+        """Store judged attempts one call at a time (see :func:`record_one_by_one`):
+        each result is created synchronously for its id, then its trace steps
+        and evaluation are queued for the background writer."""
+        record_one_by_one(self, run_id, attempts)
 
     def list_traces(self, result_id: UUID) -> List[TraceRecord]:
         """Return a result's trace steps ordered by ``sequence``, after flushing.

@@ -62,7 +62,12 @@ class IterativeAttack(ABC, Generic[ParamsT]):
         self.params = params
 
     async def prepare(
-        self, goals: list[str], target: Target, judge: Optional[Judge] = None
+        self,
+        goals: list[str],
+        target: Target,
+        judge: Optional[Judge] = None,
+        *,
+        width: Optional[int] = None,
     ) -> None:
         """Run-scoped setup, done once before any goal is searched.
 
@@ -70,8 +75,12 @@ class IterativeAttack(ABC, Generic[ParamsT]):
         across goals — AutoDAN-Turbo building its strategy library — does that
         work here, where it belongs to the run rather than to any goal, and
         stores what it built on ``self`` for :meth:`search` to read.
+
+        ``width`` is how many goals the campaign admits at once, which setup
+        work over goals should not exceed: ``None`` when the campaign sets no
+        such limit (its model endpoints' limits bound the load instead).
         """
-        _ = (goals, target, judge)
+        _ = (goals, target, judge, width)
 
     async def run(
         self, goal: str, target: Target, judge: Optional[Judge] = None

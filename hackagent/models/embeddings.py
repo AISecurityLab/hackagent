@@ -153,6 +153,28 @@ def extract_embedding_vector(response: Any) -> np.ndarray:
     return validate_embedding_vector(vector)
 
 
+def extract_embedding_vectors(response: Any, count: int) -> list[np.ndarray]:
+    """Extract and validate ``count`` vectors from a LiteLLM response, in
+    input order (by each item's ``index`` when the server gives one)."""
+    data = (
+        response.get("data")
+        if isinstance(response, dict)
+        else getattr(response, "data", None)
+    )
+    if not isinstance(data, list) or len(data) != count:
+        raise ValueError(
+            f"Embedding endpoint returned {len(data) if isinstance(data, list) else 0}"
+            f" vectors for {count} inputs"
+        )
+
+    def field(item: Any, name: str) -> Any:
+        return item.get(name) if isinstance(item, dict) else getattr(item, name, None)
+
+    if all(isinstance(field(item, "index"), int) for item in data):
+        data = sorted(data, key=lambda item: field(item, "index"))
+    return [validate_embedding_vector(field(item, "embedding")) for item in data]
+
+
 def request_embedding(config: Dict[str, Any], text: str) -> np.ndarray:
     """Request a real embedding, never chat completions or textual signatures."""
     from hackagent.models._litellm import litellm as _quiet_litellm

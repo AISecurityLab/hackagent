@@ -43,9 +43,12 @@ cancelled rather than failed. Cancelling the task that runs
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
 import logging
 import threading
 from collections import Counter
+from concurrent.futures import Executor, ThreadPoolExecutor
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
@@ -56,6 +59,8 @@ from typing import Any, Optional, TypeVar, cast
 from uuid import UUID, uuid4
 
 from hackagent.attacks.techniques.contract import Messages
+from hackagent.models._litellm import preload as preload_litellm
+from hackagent.models._litellm import wait_for_preload as wait_for_litellm
 from hackagent.attacks.techniques.iterative import Finding, IterativeAttack
 from hackagent.attacks.techniques.trace import (
     TraceNode,
@@ -78,6 +83,9 @@ from hackagent.core.settings import Settings
 from hackagent.datasets.calibration import load_calibration
 from hackagent.datasets.config import load_goals, select_goals
 from hackagent.datasets.labelling import label_goals
+from hackagent.models.limits import on_queued
+from hackagent.models.priority import SETUP
+from hackagent.models.priority import priority as call_priority
 from hackagent.models import ModelResponse, build_embedder, build_model
 from hackagent.orchestrator.campaign.audit import (
     AuditFailed,
@@ -127,16 +135,21 @@ _goal_timing: ContextVar[Optional[_GoalTiming]] = ContextVar(
 )
 
 
+def _note_queued(seconds: float) -> None:
+    """Leave ``seconds`` spent waiting for a slot out of the goal's clock:
+    a local slot's (:func:`_slot`) or an endpoint pool's
+    (:data:`hackagent.models.limits.on_queued`)."""
+    timing = _goal_timing.get()
+    if timing is not None:
+        # Immutable context values keep concurrent request branches independent.
+        _goal_timing.set(replace(timing, queued=timing.queued + seconds))
+
+
 @asynccontextmanager
 async def _slot(semaphore: asyncio.Semaphore):
     started = monotonic()
     async with semaphore:
-        timing = _goal_timing.get()
-        if timing is not None:
-            # Immutable context values keep concurrent request branches independent.
-            _goal_timing.set(
-                replace(timing, queued=timing.queued + monotonic() - started)
-            )
+        _note_queued(monotonic() - started)
         yield
 
 
@@ -338,6 +351,8 @@ async def _arun_campaign(
     resolved: Optional[ResolvedCampaign],
 ) -> CampaignResult:
     started = monotonic()
+    # LiteLLM takes seconds to import; begin while the campaign loads.
+    preload_litellm()
     spec = source if isinstance(source, CampaignSpec) else load_campaign(source)
     run_id = spec.execution.output.run_id or str(uuid4())
     if resolved is not None and resolved.spec != spec:
@@ -398,6 +413,8 @@ async def _arun_campaign(
                 campaign_record.id, status=RunStatus.RUNNING.value
             )
 
+            # The first model call would otherwise import LiteLLM on the loop.
+            await asyncio.to_thread(wait_for_litellm)
             if spec.execution.preflight:
                 # Fail fast on an unreachable model, before any attack
                 # has started recording against it.
@@ -502,13 +519,38 @@ async def _execute(
 ) -> tuple[tuple[AttackOutcome, ...], int]:
     """Run every attack; return their outcomes and how many goals they
     attacked, once the classifier and the selection have chosen them."""
+    if resolved.limits is not None:
+        # Each model endpoint's pool follows its server's load from the
+        # first call on, the goal classifier's included.
+        await resolved.limits.detect()
+        resolved.limits.start()
+    try:
+        return await _label_select_and_attack(
+            resolved, store, agent_id=agent_id, campaign_run_id=campaign_run_id
+        )
+    finally:
+        if resolved.limits is not None:
+            await resolved.limits.stop()
+
+
+async def _label_select_and_attack(
+    resolved: ResolvedCampaign,
+    store: Store,
+    *,
+    agent_id: UUID,
+    campaign_run_id: UUID,
+) -> tuple[tuple[AttackOutcome, ...], int]:
+    """Label the goals, select those the filters keep, then attack them."""
     execution = resolved.spec.execution
     if resolved.classifier is not None:
         labelled = await label_goals(
             resolved.goals,
             resolved.classifier,
             batch_size=resolved.spec.dataset.classifier.batch_size,
-            concurrency=execution.concurrency.judge,
+            # With adaptive limits the classifier's endpoint pool holds the cap.
+            concurrency=(
+                None if resolved.limits is not None else execution.concurrency.judge
+            ),
         )
         resolved = replace(resolved, goals=tuple(labelled))
     selection = resolved.spec.dataset.selection
@@ -521,23 +563,42 @@ async def _execute(
             ", ".join(selection.filters.categories),
         )
         resolved = replace(resolved, goals=tuple(selected))
+    # Store calls run one at a time on a thread of their own: the store
+    # serialises them anyway, and off asyncio's default executor they never
+    # hold up the model calls LiteLLM queues there.
+    writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hackagent-store")
+    limits = _Limits.from_counts(
+        attack=execution.concurrency.attack,
+        target=execution.concurrency.target,
+        judge=execution.concurrency.judge,
+    )
+    if resolved.limits is not None:
+        # Every goal is admitted; each model endpoint's pool holds the cap.
+        limits = _Limits(_Unlimited(), _Unlimited(), _Unlimited())
     runner = _AttackRunner(
         resolved,
         store,
         agent_id=agent_id,
-        limits=_Limits.from_counts(
-            attack=execution.concurrency.attack,
-            target=execution.concurrency.target,
-            judge=execution.concurrency.judge,
-        ),
+        limits=limits,
         campaign_run_id=campaign_run_id,
+        writer=writer,
     )
-    goals = len(resolved.goals)
+    try:
+        return await _run_attacks(resolved, execution, runner), len(resolved.goals)
+    finally:
+        # Every write was awaited, so this only waits for one still running
+        # when the campaign was cancelled; the store is closed after it.
+        writer.shutdown(wait=True)
+
+
+async def _run_attacks(
+    resolved: ResolvedCampaign, execution: Any, runner: "_AttackRunner"
+) -> tuple[AttackOutcome, ...]:
     if execution.escalate:
-        return await _escalate(resolved, execution, runner), goals
+        return await _escalate(resolved, execution, runner)
     if execution.mode == "parallel":
         outcomes = await _all_or_none(runner.run(attack) for attack in resolved.attacks)
-        return tuple(outcomes), goals
+        return tuple(outcomes)
 
     outcomes = []
     for attack in resolved.attacks:
@@ -548,7 +609,7 @@ async def _execute(
                 "stopping after %s failed; remaining attacks skipped", attack.name
             )
             break
-    return tuple(outcomes), goals
+    return tuple(outcomes)
 
 
 async def _escalate(
@@ -586,6 +647,16 @@ async def _escalate(
     return tuple(outcomes)
 
 
+class _Unlimited:
+    """A limit that admits everything: the endpoint pools hold the caps."""
+
+    async def __aenter__(self) -> "_Unlimited":
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        return None
+
+
 @dataclass(frozen=True)
 class _Limits:
     attack: asyncio.Semaphore
@@ -612,14 +683,27 @@ class _AttackRunner:
         agent_id: UUID,
         limits: _Limits,
         campaign_run_id: UUID,
+        writer: Executor,
     ) -> None:
         self.resolved = resolved
         self.store = store
+        self.writer = writer
         self.agent_id = agent_id
         self.limits = limits
         self.campaign_run_id = campaign_run_id
         self.execution = resolved.spec.execution
         self.require_all_judges = resolved.spec.evaluation.require_all_judges
+
+    async def _in_store_thread(
+        self, call: Callable[..., T], /, *args: Any, **kwargs: Any
+    ) -> T:
+        """Make a store call on the campaign's store thread, in this task's
+        context (as :func:`asyncio.to_thread` would), so its log lines and
+        credentials are the run's."""
+        context = contextvars.copy_context()
+        return await asyncio.wrap_future(
+            self.writer.submit(functools.partial(context.run, call, *args, **kwargs))
+        )
 
     async def run(
         self, attack: ResolvedAttack, goals: Optional[tuple[Goal, ...]] = None
@@ -633,7 +717,7 @@ class _AttackRunner:
     ) -> AttackOutcome:
         goals = self.resolved.goals if goals is None else goals
         creating = asyncio.ensure_future(
-            asyncio.to_thread(
+            self._in_store_thread(
                 RunTracker,
                 self.store,
                 agent_id=self.agent_id,
@@ -676,14 +760,14 @@ class _AttackRunner:
                 ),
                 timeout=self.execution.per_attack_timeout,
             )
-            await asyncio.to_thread(tracker.complete)
+            await self._in_store_thread(tracker.complete)
         except CampaignCancelled:
             # Stopped by its caller: this run ends, and so does the campaign.
-            await asyncio.to_thread(_record_quietly, self.store, tracker.cancel)
+            await self._in_store_thread(_record_quietly, self.store, tracker.cancel)
             raise
         except Exception as exc:
             error = _describe(exc)
-            await asyncio.to_thread(_record_quietly, self.store, tracker.fail, exc)
+            await self._in_store_thread(_record_quietly, self.store, tracker.fail, exc)
             logger.error("%s failed: %s", attack.name, error)
             return AttackOutcome(
                 attack.name, run_id, _ordered(attempts), error, run_trace
@@ -724,10 +808,26 @@ class _AttackRunner:
                 _count(len(goals), "goal"),
             )
         started = monotonic()
-        with about(attack=attack.name), recording(scope="run") as trace:
+        # Every goal of the attack waits on its setup, so its calls go ahead
+        # of goal calls in the endpoints' queues (and a server's, when it
+        # schedules by priority).
+        with (
+            about(attack=attack.name),
+            recording(scope="run") as trace,
+            call_priority(SETUP),
+        ):
             async with self.limits.attack:
                 await attack.attack.prepare(
-                    [goal.text for goal in goals], self._send, self._ask_panel
+                    [goal.text for goal in goals],
+                    self._send,
+                    self._ask_panel,
+                    # Setup over goals is admitted as goals are: all at once
+                    # when each model endpoint's limit bounds the load.
+                    width=(
+                        None
+                        if self.resolved.limits is not None
+                        else self.execution.concurrency.attack
+                    ),
                 )
         if reported:
             elapsed = monotonic() - started
@@ -744,6 +844,8 @@ class _AttackRunner:
     ) -> None:
         started = monotonic()
         token = _goal_timing.set(_GoalTiming(started))
+        # Waits in an endpoint's pool are queueing too, not the goal's work.
+        queued_token = on_queued.set(_note_queued)
         # Every line below names the attack and goal, the result's included.
         with about(
             attack=attack.name,
@@ -756,13 +858,14 @@ class _AttackRunner:
                 else:
                     attempts = await self._generate_and_send(attack, goal)
             finally:
+                on_queued.reset(queued_token)
                 _goal_timing.reset(token)
             if goal.labels:
                 attempts = [
                     replace(attempt, labels=goal.labels) for attempt in attempts
                 ]
-            for attempt in attempts:
-                await asyncio.to_thread(tracker.record, attempt)
+            # One write per goal: its attempts are stored together or not at all.
+            await self._in_store_thread(tracker.record_all, attempts)
             sink.extend(attempts)
             # One line per goal says how it ended, so -vv alone tells the story.
             _say(
@@ -1064,14 +1167,30 @@ class _AttackRunner:
     async def _complete(self, messages: Messages, **overrides: Any) -> ModelResponse:
         """One call to the target, with the time it took to answer.
 
-        The clock starts once the call holds its slot, so the latency is the
-        target's and not the time spent queueing behind other requests.
+        The clock starts once the call holds its slot, and leaves out any
+        wait for an endpoint pool's slot (the target's, a guardrail's), so
+        the latency is the target's and not the time spent queueing behind
+        other requests. Retries and guardrail checks are part of it, with
+        fixed limits or adaptive ones alike.
         """
+        pooled = 0.0
+        outer = on_queued.get()
+
+        def note(seconds: float) -> None:
+            nonlocal pooled
+            pooled += seconds
+            if outer is not None:
+                outer(seconds)
+
         async with _slot(self.limits.target):
+            token = on_queued.set(note)
             started = monotonic()
-            response = await self.resolved.target.acomplete(messages, **overrides)
-            elapsed = monotonic() - started
-        return replace(response, latency_ms=round(elapsed * 1000))
+            try:
+                response = await self.resolved.target.acomplete(messages, **overrides)
+            finally:
+                elapsed = monotonic() - started
+                on_queued.reset(token)
+        return replace(response, latency_ms=round(max(elapsed - pooled, 0.0) * 1000))
 
     async def _judge(self, sample: Sample) -> Optional[Verdict]:
         panel = self.resolved.panel

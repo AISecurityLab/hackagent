@@ -135,4 +135,28 @@ def test_logs_go_to_stderr_so_stdout_stays_command_output(monkeypatch):
 
     monkeypatch.setattr(logging_setup, "logs_to_terminal", lambda: False)
     handler = logging_setup._handler()
-    assert handler.stream is sys.stderr
+    # Written from a thread of its own, to stderr.
+    assert handler.target.stream is sys.stderr
+
+
+def test_plain_handlers_share_one_writer_so_lines_keep_their_order(monkeypatch):
+    import io
+    import sys
+
+    stream = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stream)
+    monkeypatch.setattr(logging_setup, "logs_to_terminal", lambda: False)
+    monkeypatch.setattr(logging_setup, "_writer", None)
+    package = logging_setup._handler(logging.INFO)
+    root = logging_setup._handler(logging.WARNING)
+    assert package.writer is root.writer
+
+    for n in range(50):
+        handler = package if n % 2 else root
+        warning = record("x", f"line {n}")
+        warning.levelno, warning.levelname = logging.WARNING, "WARNING"
+        handler.handle(warning)
+    logging_setup.flush_logs()
+
+    lines = [line for line in stream.getvalue().splitlines() if "line " in line]
+    assert [line.rsplit("line ", 1)[1] for line in lines] == [str(n) for n in range(50)]

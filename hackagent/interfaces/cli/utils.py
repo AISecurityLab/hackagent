@@ -97,6 +97,14 @@ def load_config_file(path: str) -> Dict[str, Any]:
         raise Failed(f"Failed to load config file {path}: {e}")
 
 
+def _after_logs() -> None:
+    """Let the log lines already queued reach stderr first: they often say
+    why the message that follows them is written."""
+    from hackagent.interfaces.cli.logging_setup import flush_logs
+
+    flush_logs()
+
+
 def display_success(message: str) -> None:
     """``✓ message``: something done, or a check passed."""
     console.print(f"[passed]✓[/passed] {message}")
@@ -104,11 +112,13 @@ def display_success(message: str) -> None:
 
 def display_warning(message: str) -> None:
     """``! message``: worth knowing, not a failure. Written to stderr."""
+    _after_logs()
     errors.print(f"[warning]![/warning] {message}")
 
 
 def display_error(message: str) -> None:
     """``✗ message``: something that failed. Written to stderr."""
+    _after_logs()
     errors.print(f"[failed]✗[/failed] {message}")
 
 

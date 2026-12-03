@@ -65,7 +65,7 @@ from typing import Any
 
 from ..base import Completion, Messages, StaticAttack
 from .config import FCParams, tFCParams
-from .flowchart_renderer import TEXT_FORMAT_SERIALIZERS, render_flowchart
+from .flowchart_renderer import TEXT_FORMAT_SERIALIZERS, arender_flowchart
 from .prompts import STEP_GENERATION_PROMPT, SYSTEM_PROMPT, USER_PROMPT
 
 
@@ -183,7 +183,8 @@ class FCAttack(StaticAttack[FCParams]):
         steps = await generate_steps(
             self.attacker, goal, params.num_steps, params.truncate_last_step
         )
-        rendered = render_flowchart(
+        # Drawn by an asyncio subprocess: the loop serves other goals meanwhile.
+        rendered = await arender_flowchart(
             steps=steps,
             goal_text=goal,
             layout=params.layout,
