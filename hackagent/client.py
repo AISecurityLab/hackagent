@@ -534,6 +534,50 @@ class HackAgent:
         """
         return self.backend.get_agent(_as_uuid(agent_id))
 
+    def create_agent(
+        self, *, name: str, config: Dict[str, Any], description: str = ""
+    ) -> Any:
+        """Create a target agent with ``config`` as its model config (local storage).
+
+        Raises:
+            hackagent.storage.local.AgentNameTaken: When the name is taken.
+        """
+        create = getattr(self.backend, "create_agent", None)
+        if not callable(create):
+            raise NotImplementedError("Creating agents requires local storage.")
+        return create(name, description, config)
+
+    def update_agent(
+        self,
+        agent_id: Any,
+        *,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        config: Optional[Dict[str, Any]] = None,
+    ) -> Any:
+        """Change an agent's name, description or config; ``None`` keeps one
+        (local storage). A new config also becomes its saved campaigns' target.
+
+        Raises:
+            hackagent.storage.local.AgentNameTaken: When the new name is taken.
+            RuntimeError: When no such agent exists.
+        """
+        update = getattr(self.backend, "update_agent", None)
+        if not callable(update):
+            raise NotImplementedError("Editing agents requires local storage.")
+        return update(
+            _as_uuid(agent_id), name=name, description=description, config=config
+        )
+
+    def delete_agent(self, agent_id: Any) -> None:
+        """Delete an agent. In local storage its attacks, campaigns and runs
+        go with it, and an agent with a run still going is kept.
+
+        Raises:
+            ValueError: When one of its runs is still going (local storage).
+        """
+        self.backend.delete_agent(_as_uuid(agent_id))
+
     def attacks(self, *, page: int = 1, page_size: int = 100) -> Any:
         """Return one page of recorded attack configurations."""
         return self.backend.list_attacks(page=page, page_size=page_size)

@@ -103,7 +103,7 @@ def agent(record: Any) -> Dict[str, Any]:
         "name": record.name,
         "endpoint": record.endpoint,
         "agent_type": record.agent_type,
-        "description": (record.metadata or {}).get("description"),
+        "description": record.description,
         "metadata": record.metadata,
         # The local store keeps the agent's model config as its metadata.
         "config": record.metadata,

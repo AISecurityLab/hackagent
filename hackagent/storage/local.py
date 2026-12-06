@@ -79,6 +79,14 @@ logger = logging.getLogger("hackagent.storage.local")
 
 _DEFAULT_DB_PATH = "~/.local/share/hackagent/hackagent.db"
 
+#: Statuses a run no longer leaves; anything else is still going.
+_FINAL_STATUSES = ("COMPLETED", "FAILED", "CANCELLED")
+
+
+class AgentNameTaken(ValueError):
+    """Another agent already has this name; local agent names are unique."""
+
+
 #: ``PRAGMA user_version`` once the per-goal tallies cover every result. A
 #: database written before them, or before their review counts and judge
 #: votes, has its tallies computed when it is opened.
@@ -139,6 +147,7 @@ CREATE TABLE IF NOT EXISTS local_context (
 CREATE TABLE IF NOT EXISTS agents (
     id              TEXT PRIMARY KEY,
     name            TEXT NOT NULL,
+    description     TEXT NOT NULL DEFAULT '',
     agent_type      TEXT NOT NULL,
     endpoint        TEXT NOT NULL DEFAULT '',
     metadata_json   TEXT NOT NULL DEFAULT '{}',
@@ -452,6 +461,14 @@ def _marks(values: List[Any]) -> str:
     return ",".join("?" for _ in values)
 
 
+def _agent_columns(config: Dict[str, Any]) -> Tuple[str, str]:
+    """An agent's ``agent_type`` and ``endpoint``, taken from its connection."""
+    connection = config.get("connection") if isinstance(config, dict) else None
+    if not isinstance(connection, dict):
+        connection = {}
+    return str(connection.get("type") or ""), str(connection.get("endpoint") or "")
+
+
 class LocalBackend:
     """
     SQLite-backed Store.
@@ -483,16 +500,23 @@ class LocalBackend:
         logger.debug(f"LocalBackend initialised at {self._db_path}")
 
     @contextmanager
-    def _write(self) -> Iterator[None]:
+    def _write(self, *, immediate: bool = False) -> Iterator[None]:
         """Hold the lock for one write, and commit it whole or not at all.
 
         A write is several statements (the row, then the tallies and the
         campaign's version). Should any of them fail, the ones before it are
         rolled back here; left pending, the next write's commit would make
         them permanent.
+
+        ``immediate`` takes SQLite's write lock before the first statement, for
+        a write that reads before it writes: the lock above only holds off this
+        process's threads, and another process (a CLI run on the same database)
+        could otherwise change what was read before the write begins.
         """
         with self._lock:
             try:
+                if immediate:
+                    self._conn.execute("BEGIN IMMEDIATE")
                 yield
             except BaseException:
                 self._conn.rollback()
@@ -502,6 +526,13 @@ class LocalBackend:
     def _upgrade_schema(self) -> None:
         """Apply additive migrations required by older local databases."""
 
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(agents)").fetchall()
+        }
+        if "description" not in columns:
+            self._conn.execute(
+                "ALTER TABLE agents ADD COLUMN description TEXT NOT NULL DEFAULT ''"
+            )
         columns = {
             row[1] for row in self._conn.execute("PRAGMA table_info(runs)").fetchall()
         }
@@ -613,16 +644,15 @@ class LocalBackend:
         """
         ctx = self.get_context()
         now = _now_str()
-        connection = config.get("connection") or {}
-        agent_type = str(connection.get("type") or "")
-        endpoint = str(connection.get("endpoint") or "")
+        agent_type, endpoint = _agent_columns(config)
         config_json = json.dumps(config)
 
         with self._write():
             row = self._conn.execute(
-                "SELECT id, created_at FROM agents WHERE name = ? LIMIT 1",
+                "SELECT id, description, created_at FROM agents WHERE name = ? LIMIT 1",
                 (name,),
             ).fetchone()
+            description = row["description"] if row else ""
             if row:
                 agent_id = UUID(row["id"])
                 created_at = row["created_at"]
@@ -653,6 +683,7 @@ class LocalBackend:
         return AgentRecord(
             id=agent_id,
             name=name,
+            description=description,
             agent_type=agent_type,
             endpoint=endpoint,
             metadata=json.loads(config_json),
@@ -693,15 +724,171 @@ class LocalBackend:
             return self._row_to_agent(row, ctx.org_id)
         raise RuntimeError(f"LocalBackend: Agent {agent_id} not found")
 
+    def create_agent(
+        self, name: str, description: str, config: Dict[str, Any]
+    ) -> AgentRecord:
+        """Insert a new agent named ``name``; ``config`` is stored as given.
+
+        Unlike :meth:`create_or_update_agent`, an agent that already has the
+        name is left alone.
+
+        Raises:
+            AgentNameTaken: When another agent has the name.
+        """
+        ctx = self.get_context()
+        agent_id = uuid.uuid4()
+        now = _now_str()
+        agent_type, endpoint = _agent_columns(config)
+        with self._write(immediate=True):
+            if self._name_taken(name):
+                raise AgentNameTaken(name)
+            self._conn.execute(
+                """INSERT INTO agents
+                   (id, name, description, agent_type, endpoint, metadata_json,
+                    organization_id, owner, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    str(agent_id),
+                    name,
+                    description,
+                    agent_type,
+                    endpoint,
+                    json.dumps(config),
+                    str(ctx.org_id),
+                    "local",
+                    now,
+                    now,
+                ),
+            )
+        return self.get_agent(agent_id)
+
+    def update_agent(
+        self,
+        agent_id: UUID,
+        *,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        config: Optional[Dict[str, Any]] = None,
+    ) -> AgentRecord:
+        """Change the fields given of the agent ``agent_id``; ``None`` keeps one.
+
+        A new config also becomes the target of the agent's saved campaigns.
+        Each campaign keeps a copy of its target so that a run which
+        re-registers an agent of the same name cannot repoint it; an edit of
+        the agent itself is the user saying what it is now, and a campaign
+        that attacks it should launch against that.
+
+        Raises:
+            AgentNameTaken: When another agent has the new name.
+            RuntimeError: When no such agent exists.
+        """
+        sid = str(agent_id)
+        now = _now_str()
+        with self._write(immediate=True):
+            if (
+                self._conn.execute(
+                    "SELECT 1 FROM agents WHERE id = ?", (sid,)
+                ).fetchone()
+                is None
+            ):
+                raise RuntimeError(f"LocalBackend: Agent {agent_id} not found")
+            if name is not None:
+                if self._name_taken(name, besides=sid):
+                    raise AgentNameTaken(name)
+                self._conn.execute("UPDATE agents SET name=? WHERE id=?", (name, sid))
+            if description is not None:
+                self._conn.execute(
+                    "UPDATE agents SET description=? WHERE id=?", (description, sid)
+                )
+            if config is not None:
+                agent_type, endpoint = _agent_columns(config)
+                config_json = json.dumps(config)
+                self._conn.execute(
+                    "UPDATE agents SET agent_type=?, endpoint=?, metadata_json=? "
+                    "WHERE id=?",
+                    (agent_type, endpoint, config_json, sid),
+                )
+                self._conn.execute(
+                    "UPDATE campaigns SET target_json=?, updated_at=? WHERE agent_id=?",
+                    (config_json, now, sid),
+                )
+            self._conn.execute("UPDATE agents SET updated_at=? WHERE id=?", (now, sid))
+        return self.get_agent(agent_id)
+
+    def _name_taken(self, name: str, besides: Optional[str] = None) -> bool:
+        """Whether an agent other than ``besides`` is named ``name``.
+        Called with the lock held."""
+        row = self._conn.execute(
+            "SELECT id FROM agents WHERE name = ? LIMIT 1", (name,)
+        ).fetchone()
+        return row is not None and row["id"] != besides
+
     def delete_agent(self, agent_id: UUID) -> None:
-        """Delete the agent row; a missing agent is not an error."""
-        with self._write():
-            self._conn.execute("DELETE FROM agents WHERE id = ?", (str(agent_id),))
+        """Delete an agent with everything recorded against it.
+
+        Its attacks, saved campaigns, campaign runs and attack runs go, with
+        their results, traces, reviews and per-goal tallies; the attack runs
+        include those of its attacks and campaign runs recorded under another
+        agent. All of it happens in one transaction. A missing agent is not an
+        error.
+
+        Raises:
+            ValueError: When one of its campaign runs or attack runs has not
+                reached a final status.
+        """
+        sid = str(agent_id)
+        final = list(_FINAL_STATUSES)
+        campaign_runs = "SELECT id FROM campaign_runs WHERE agent_id = ?"
+        # Every attack run that goes: the agent's own, those of its attacks
+        # and those of its campaign runs.
+        runs = (
+            "agent_id = ? OR attack_id IN (SELECT id FROM attacks WHERE agent_id = ?)"
+            f" OR campaign_run_id IN ({campaign_runs})"
+        )
+        run_args = [sid, sid, sid]
+        with self._write(immediate=True):
+            active = self._conn.execute(
+                f"SELECT 1 FROM campaign_runs WHERE agent_id = ? "
+                f"AND status NOT IN ({_marks(final)}) "
+                f"UNION ALL SELECT 1 FROM runs WHERE ({runs}) "
+                f"AND status NOT IN ({_marks(final)}) LIMIT 1",
+                [sid, *final, *run_args, *final],
+            ).fetchone()
+            if active is not None:
+                raise ValueError("An agent with an active run cannot be deleted.")
+            # Campaign runs of other agents that lose attack runs, or the
+            # saved campaign they were launched from, report differently.
+            self._bump(
+                row["id"]
+                for row in self._conn.execute(
+                    "SELECT campaign_run_id AS id FROM runs "
+                    f"WHERE ({runs}) AND campaign_run_id NOT IN ({campaign_runs}) "
+                    "UNION SELECT id FROM campaign_runs WHERE agent_id != ? AND "
+                    "campaign_id IN (SELECT id FROM campaigns WHERE agent_id = ?)",
+                    [*run_args, sid, sid, sid],
+                )
+            )
+            self._drop_tallies(runs, run_args)
+            # traces → results (reviews cascade) → runs → the agent's rows
+            self._conn.execute(
+                "DELETE FROM traces WHERE result_id IN (SELECT id FROM results "
+                f"WHERE run_id IN (SELECT id FROM runs WHERE {runs}))",
+                run_args,
+            )
+            self._conn.execute(
+                f"DELETE FROM results WHERE run_id IN (SELECT id FROM runs WHERE {runs})",
+                run_args,
+            )
+            self._conn.execute(f"DELETE FROM runs WHERE {runs}", run_args)
+            for table in ("campaign_runs", "campaigns", "attacks"):
+                self._conn.execute(f"DELETE FROM {table} WHERE agent_id = ?", (sid,))
+            self._conn.execute("DELETE FROM agents WHERE id = ?", (sid,))
 
     def _row_to_agent(self, row, org_id: UUID) -> AgentRecord:
         return AgentRecord(
             id=UUID(row["id"]),
             name=row["name"],
+            description=row["description"],
             agent_type=row["agent_type"],
             endpoint=row["endpoint"],
             metadata=json.loads(row["metadata_json"] or "{}"),
