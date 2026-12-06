@@ -806,9 +806,119 @@ def test_serve_shuts_runs_down_when_the_client_leaves(monkeypatch, settings):
         def run(self, transport):
             events.append(transport)
 
-    monkeypatch.setattr(module, "build_server", lambda settings, runs: Server())
+    def build(settings, runs, *, stdio):
+        events.append(f"stdio={stdio}")
+        return Server()
+
+    monkeypatch.setattr(module, "build_server", build)
     monkeypatch.setattr(Runs, "shutdown", lambda self: events.append("shutdown"))
 
     module.serve(settings)
 
-    assert events == ["stdio", "shutdown"]
+    assert events == ["stdio=True", "stdio", "shutdown"]
+
+
+# --- review follow-ups ---------------------------------------------------------
+
+
+def test_an_attack_missing_its_roles_is_invalid_without_resolving(settings):
+    pair = CAMPAIGN.replace("- name: baseline", "- name: pair")
+    server = _server(settings, lambda spec, **_: _result(spec))
+
+    checked = ok(
+        call(server, "validate_campaign", {"campaign": pair, "resolve": False})
+    )
+    said = refused(call(server, "start_run", {"campaign": pair}))
+
+    assert checked["valid"] is False
+    assert [issue["where"] for issue in checked["issues"]] == [
+        "attacks.0.roles.attacker"
+    ]
+    assert "attacks.0.roles.attacker" in said
+    assert ok(call(server, "list_runs"))["runs"] == []
+
+
+def test_a_gateway_judge_validates_when_a_key_is_selected(tmp_path):
+    keyed = Settings.resolve(
+        env={},
+        config_path=tmp_path / "absent.yaml",
+        db_path=":memory:",
+        api_key="test-key",
+    )
+    gateway = CAMPAIGN.replace(
+        "name: llama3.2:latest\n      connection:\n        provider: ollama"
+        "\n        type: OLLAMA\n        endpoint: http://127.0.0.1:9",
+        "name: hackagent/judge-v1\n      connection:\n        provider: hackagent"
+        "\n        type: OPENAI",
+    )
+    assert gateway != CAMPAIGN
+
+    checked = ok(call(build_server(keyed), "validate_campaign", {"campaign": gateway}))
+
+    assert checked["valid"] is True, checked
+
+
+def test_a_run_the_platform_ended_keeps_its_status(settings):
+    from hackagent.orchestrator.execution import RunEnded
+    from hackagent.orchestrator.execution.execute import ExecutionOutcome
+
+    def runner(spec, *, cancel, settings):
+        raise RunEnded(
+            ExecutionOutcome(
+                status="CANCELLED",
+                note="Cancelled from the dashboard.",
+                result=_result(spec),
+            )
+        )
+
+    server = _server(settings, runner)
+    run_id = ok(call(server, "start_run", {"campaign": CAMPAIGN}))["run_id"]
+    status = wait_until_ended(server, run_id)
+
+    assert status["status"] == "cancelled"
+    assert status["error"] == "Cancelled from the dashboard."
+    assert ok(call(server, "run_results", {"run_id": run_id}))["total"] == 2
+
+
+def test_copy_example_is_marked_destructive(settings):
+    async def go():
+        async with Client(build_server(settings)) as client:
+            return await client.list_tools()
+
+    copy = next(t for t in asyncio.run(go()).tools if t.name == "copy_example")
+
+    assert copy.annotations.destructive_hint is True
+
+
+def test_over_stdio_a_stray_print_goes_to_stderr(settings, monkeypatch, capsys):
+    from hackagent.interfaces.mcp_server import tools
+
+    def noisy():
+        print("stray output")
+        return {"examples": []}
+
+    monkeypatch.setattr(tools, "list_examples", noisy)
+
+    ok(call(build_server(settings, stdio=True), "list_examples"))
+    print("after the session")
+
+    captured = capsys.readouterr()
+    assert "stray output" in captured.err and "stray output" not in captured.out
+    assert "after the session" in captured.out
+
+
+def test_results_of_one_attack_only(settings):
+    server = _server(settings, lambda spec, **_: _result(spec))
+    run_id = ok(call(server, "start_run", {"campaign": CAMPAIGN}))["run_id"]
+    wait_until_ended(server, run_id)
+
+    assert (
+        ok(call(server, "run_results", {"run_id": run_id, "attack": "baseline"}))[
+            "total"
+        ]
+        == 2
+    )
+    assert (
+        ok(call(server, "run_results", {"run_id": run_id, "attack": "tap"}))["rows"]
+        == []
+    )

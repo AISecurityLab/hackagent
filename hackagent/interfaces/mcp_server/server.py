@@ -13,7 +13,17 @@ evaluated where they are written (no postponed annotations here): the
 argument types they share are local to it.
 """
 
-from typing import TYPE_CHECKING, Annotated, Any, Callable, Optional, TypeVar
+import sys
+from contextlib import asynccontextmanager
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    AsyncIterator,
+    Callable,
+    Optional,
+    TypeVar,
+)
 
 from pydantic import Field
 
@@ -69,13 +79,35 @@ def _mcp() -> tuple[Any, Any, Any]:
     return MCPServer, ToolError, ToolAnnotations
 
 
-def build_server(settings: Any = None, runs: Optional[Runs] = None) -> "MCPServer":
+@asynccontextmanager
+async def _print_to_stderr(_server: Any) -> AsyncIterator[dict[str, Any]]:
+    """Point ``sys.stdout`` at stderr while serving over stdio.
+
+    The transport moves file descriptor 1 onto stderr while it serves, so a
+    child process's output (a browser installer's progress) misses the wire.
+    Python's own ``sys.stdout`` still buffers what is printed, and flushes it
+    once the descriptor is the wire again; pointing it at stderr for the
+    session sends a stray ``print`` where the logs go instead.
+    """
+    previous = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        yield {}
+    finally:
+        sys.stdout = previous
+
+
+def build_server(
+    settings: Any = None, runs: Optional[Runs] = None, *, stdio: bool = False
+) -> "MCPServer":
     """The HackAgent MCP server, with its tools.
 
     Args:
         settings: Settings for gateway credentials and storage, as the CLI
             resolved them; resolved on first use when omitted.
         runs: Where started runs are kept; a new registry when omitted.
+        stdio: Whether it is served over this process's stdin and stdout,
+            which then carry the protocol alone.
 
     Raises:
         MissingExtra: When the ``mcp`` package is not installed.
@@ -89,6 +121,7 @@ def build_server(settings: Any = None, runs: Optional[Runs] = None) -> "MCPServe
         instructions=INSTRUCTIONS,
         website_url="https://docs.hackagent.dev",
         version=get_version(),
+        lifespan=_print_to_stderr if stdio else None,
     )
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
@@ -127,8 +160,9 @@ def build_server(settings: Any = None, runs: Optional[Runs] = None) -> "MCPServe
         """
         return answer(tools.list_examples)
 
+    # Destructive: with overwrite it replaces the file that is there.
     @server.tool(
-        annotations=ToolAnnotations(destructive_hint=False, open_world_hint=False)
+        annotations=ToolAnnotations(destructive_hint=True, open_world_hint=False)
     )
     def copy_example(
         name: Annotated[
@@ -307,7 +341,7 @@ def serve(settings: Any = None) -> None:
         MissingExtra: When the ``mcp`` package is not installed.
     """
     runs = Runs(settings)
-    server = build_server(settings, runs)
+    server = build_server(settings, runs, stdio=True)
     try:
         server.run("stdio")
     finally:

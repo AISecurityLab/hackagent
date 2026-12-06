@@ -28,6 +28,7 @@ from hackagent.orchestrator.campaign import (
     run_campaign,
     summary,
 )
+from hackagent.orchestrator.execution import RunEnded
 
 #: How many of a run's latest log lines its status shows.
 LOG_TAIL = 40
@@ -141,6 +142,12 @@ class Runs:
                 )
             except CampaignCancelled:
                 run.status = "cancelled"
+            except RunEnded as exc:
+                # A run the platform tracks, ended there: cancelled from the
+                # dashboard, out of credits, or no longer accepted.
+                run.status = exc.outcome.status.lower()
+                run.result = exc.outcome.result
+                run.error = exc.outcome.note or None
             except Exception as exc:
                 run.error = f"{type(exc).__name__}: {exc}"
                 run.status = "failed"

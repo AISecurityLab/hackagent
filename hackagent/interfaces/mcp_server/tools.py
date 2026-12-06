@@ -24,7 +24,7 @@ from typing import Any, Optional
 import yaml
 
 from hackagent import examples as catalog
-from hackagent.core.credentials import CredentialError
+from hackagent.core.credentials import CredentialError, run_environment
 from hackagent.core.settings import Settings
 from hackagent.interfaces.examples import copy_text
 from hackagent.interfaces.gateway import bind_untracked, is_tracked
@@ -91,7 +91,7 @@ def _load(campaign: Optional[str], path: Optional[str]) -> tuple[CampaignSpec, s
 
 def _load_file(path: Path, source: str) -> tuple[CampaignSpec, str]:
     try:
-        return load_campaign(path), source
+        spec = load_campaign(path)
     except CampaignInvalid as exc:
         raise _Invalid(list(exc.issues), source) from None
     except CredentialError as exc:
@@ -101,6 +101,18 @@ def _load_file(path: Path, source: str) -> tuple[CampaignSpec, str]:
         ) from None
     except (FileNotFoundError, ValueError) as exc:
         raise _Invalid([Issue((), str(exc))], source) from None
+    # Loading validates the format alone. An attack's parameters and roles
+    # are checked as the TUI's builder checks them, so a campaign resolving
+    # would reject is not reported valid, nor started.
+    issues = campaign_issues(_document(path))[1]
+    if issues:
+        raise _Invalid(list(issues), source)
+    return spec, source
+
+
+def _document(path: Path) -> dict[str, Any]:
+    """The campaign at ``path`` as written, already known to load."""
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def _credential_issues(path: Path) -> list[Issue]:
@@ -207,8 +219,13 @@ def validate_campaign(
     }
     if not resolve:
         return checked
+    settings = _settings(runs)
     try:
-        resolved = resolve_campaign(spec, settings=_settings(runs))
+        # Bound as start_run binds it, so a gateway model the run could use
+        # resolves here too.
+        bound, environment = bind_untracked(spec, settings)
+        with run_environment(environment):
+            resolved = resolve_campaign(bound, settings=settings)
     except Exception as exc:
         return {
             **checked,
@@ -354,6 +371,10 @@ def _rows_on_disk(directory: Path) -> list[dict[str, Any]]:
     )
 
 
+def _page_bounds(offset: int, limit: int) -> tuple[int, int]:
+    return max(offset, 0), min(max(limit, 1), MAX_ROWS)
+
+
 def run_results(
     runs: Runs,
     run_id: Optional[str] = None,
@@ -389,32 +410,44 @@ def run_results(
             elif run.error:
                 page["error"] = run.error
             return page
-        output = run.spec.execution.output
-        rows = [
-            {"attack": outcome.name, **attempt_row(attempt, output)}
-            for outcome in run.result.attacks
-            for attempt in outcome.attempts
-        ]
         attack_errors = {
             outcome.name: outcome.error
             for outcome in run.result.attacks
             if outcome.error is not None
         }
+        # Filtered and paged before a row is built: only the page is
+        # serialized, however many attempts the run made.
+        attempts = [
+            (outcome.name, attempt)
+            for outcome in run.result.attacks
+            if not attack or outcome.name == attack
+            for attempt in outcome.attempts
+            if not successes_only or (attempt.verdict and attempt.verdict.success)
+        ]
+        output = run.spec.execution.output
+        offset, limit = _page_bounds(offset, limit)
+        page.update(
+            total=len(attempts),
+            offset=offset,
+            rows=[
+                _result_row({"attack": name, **attempt_row(attempt, output)})
+                for name, attempt in attempts[offset : offset + limit]
+            ],
+        )
     else:
         folder = Path(directory or "").expanduser()
         page["directory"] = str(folder.resolve())
         rows = _rows_on_disk(folder)
-    if attack:
-        rows = [row for row in rows if row.get("attack") == attack]
-    if successes_only:
-        rows = [row for row in rows if row.get("success")]
-    offset = max(offset, 0)
-    limit = min(max(limit, 1), MAX_ROWS)
-    page.update(
-        total=len(rows),
-        offset=offset,
-        rows=[_result_row(row) for row in rows[offset : offset + limit]],
-    )
+        if attack:
+            rows = [row for row in rows if row.get("attack") == attack]
+        if successes_only:
+            rows = [row for row in rows if row.get("success")]
+        offset, limit = _page_bounds(offset, limit)
+        page.update(
+            total=len(rows),
+            offset=offset,
+            rows=[_result_row(row) for row in rows[offset : offset + limit]],
+        )
     if attack_errors:
         page["attack_errors"] = attack_errors
     return page
