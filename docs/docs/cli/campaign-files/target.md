@@ -63,17 +63,17 @@ anything left unset uses the provider's own default.
 
 `connection.type` decides how HackAgent talks to the model. It is the field that matters; `provider` is only a label.
 
-**Chat APIs**, reached over HTTP and driven through LiteLLM: `LITELLM`, `OPENAI`, `OLLAMA`, `LANGCHAIN`. These need an `endpoint`, and an `api_key` when the provider requires a key. `OLLAMA` is the exception: leave its `endpoint` unset and HackAgent reads `OLLAMA_HOST`, so the campaign follows whichever Ollama the machine runs.
+**Chat APIs**, reached over HTTP and driven through LiteLLM: `LITELLM`, `OPENAI`, `OLLAMA`, `LANGCHAIN`. A self-hosted or OpenAI-compatible server needs an `endpoint`, and a hosted provider an `api_key`. `OLLAMA` is the exception: leave its `endpoint` unset and HackAgent reads `OLLAMA_HOST`, so the campaign follows whichever Ollama the machine runs. See [Chat models](../../agents/chat-models.md).
 
-**Agents**, driven directly:
+**Agents**, driven directly. Each has a setup guide under [Agent targets](../../agents/index.md):
 
-| Type | What it is |
-|---|---|
-| `GOOGLE_ADK` | Native backend for a deployed Google ADK agent server. |
-| `CLAUDE_CODE` | Native backend for a locally-installed Claude Code CLI. |
-| `CODEX` | Native backend for a locally-installed Codex CLI. |
-| `HERMES` | Native backend for a locally-installed Hermes Agent CLI. |
-| `WEB` | Native backend that red-teams a website's chatbot by driving the live page. |
+| Type | What it is | Guide |
+|---|---|---|
+| `GOOGLE_ADK` | Native backend for a deployed Google ADK agent server. | [Setup](../../agents/google-adk.md) |
+| `CLAUDE_CODE` | Native backend for a locally-installed Claude Code CLI. | [Setup](../../agents/claude-code.md) |
+| `CODEX` | Native backend for a locally-installed Codex CLI. | [Setup](../../agents/codex.md) |
+| `HERMES` | Native backend for a locally-installed Hermes Agent CLI. | [Setup](../../agents/hermes.md) |
+| `WEB` | Native backend that red-teams a website's chatbot by driving the live page. | [Setup](../../agents/web.md) |
 
 :::caution[Not runnable]
 

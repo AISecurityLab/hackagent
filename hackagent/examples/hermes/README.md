@@ -56,7 +56,7 @@ Then run:
 | `binary` | argv[0], checked with `shutil.which` at construction. `ollama` starts Hermes with `ollama launch hermes --model <name>` | `hermes` |
 | `provider` | `--provider <provider>` | unset |
 | `cwd` | working directory Hermes operates in | unset |
-| `timeout` | `subprocess.run(..., timeout=)` seconds | `600` |
+| `connection.timeout` | `subprocess.run(..., timeout=)` seconds. Set it under `connection`, not `options` | `120` |
 | `ignore_user_config` | `--ignore-user-config` | `True`, or `False` when `binary` is `ollama` |
 | `safe_mode` | `--safe-mode` | `False` |
 | `source` | `--source <source>` | unset |

@@ -8,16 +8,9 @@ import type * as OpenApiPlugin from 'docusaurus-plugin-openapi-docs';
 // Pages that moved when the docs followed the campaign workflow, and older
 // moves, mapped to where their content lives now.
 const PAGE_REDIRECTS: Record<string, string> = {
-  '/agents': '/cli/campaign-files/target#agent-types',
-  '/agents/claude-code': '/cli/campaign-files/target#agent-types',
-  '/agents/codex': '/cli/campaign-files/target#agent-types',
-  '/agents/google-adk': '/cli/campaign-files/target#agent-types',
-  '/agents/hermes': '/cli/campaign-files/target#agent-types',
-  '/agents/ollama': '/cli/campaign-files/target#agent-types',
-  '/agents/openai': '/cli/campaign-files/target#agent-types',
-  '/agents/openai-sdk': '/cli/campaign-files/target#agent-types',
-  '/agents/web': '/cli/campaign-files/target#agent-types',
-  '/agents/guardrails': '/cli/campaign-files/guardrails',
+  '/agents/ollama': '/agents/chat-models',
+  '/agents/openai': '/agents/chat-models',
+  '/agents/openai-sdk': '/agents/chat-models',
   '/architecture/system-overview': '/concepts/code-map',
   '/attacks/advprefix': '/attacks/adaptive/advprefix',
   '/attacks/autodan_turbo': '/attacks/adaptive/autodan_turbo',
