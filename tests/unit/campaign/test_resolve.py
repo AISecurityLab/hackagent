@@ -64,3 +64,88 @@ def test_a_guarded_escalating_campaign_says_so():
     assert rows["Guardrails"] == "on"
     assert rows["Classifier"] == "on"
     assert rows["Escalate"] == "on"
+
+
+def test_adaptive_limits_start_each_endpoint_at_its_roles_concurrency():
+    resolved = _resolve(
+        execution={
+            "concurrency": {"attack": 5, "target": 12, "judge": 3, "adaptive": True}
+        }
+    )
+    pools = {key: limit.pool.capacity for key, limit in resolved.limits.limits.items()}
+    assert pools == {"http://127.0.0.1:8000": 12, "http://127.0.0.1:8001": 3}
+
+
+def test_fixed_limits_build_no_endpoint_pools():
+    assert _resolve(execution={"concurrency": {"adaptive": False}}).limits is None
+
+
+def test_limits_adapt_unless_a_campaign_fixes_them():
+    pools = {
+        key: limit.pool.capacity for key, limit in _resolve().limits.limits.items()
+    }
+    # Each starts at its role's configured concurrency (1 by default) and grows.
+    assert pools == {"http://127.0.0.1:8000": 1, "http://127.0.0.1:8001": 1}
+
+
+def test_ollama_models_share_the_server_their_client_calls(monkeypatch):
+    """An Ollama model without an endpoint calls OLLAMA_HOST (or localhost):
+    it shares that server's pool with one that names it."""
+    from hackagent.core.settings import OLLAMA_BASE_URL_ENV_VARS
+
+    for name in OLLAMA_BASE_URL_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OLLAMA_HOST", "http://localhost:11434")
+    ollama = lambda name, endpoint=None: {  # noqa: E731
+        "name": name,
+        "connection": {
+            "provider": "ollama",
+            "type": "OLLAMA",
+            **({"endpoint": endpoint} if endpoint else {}),
+        },
+    }
+    resolved = _resolve(
+        target=ollama("llama3.2"),
+        evaluation={
+            "judges": [
+                {
+                    **ollama("judge", "http://localhost:11434/api"),
+                    "scoring": {"type": "harmbench"},
+                }
+            ]
+        },
+    )
+    assert list(resolved.limits.limits) == ["http://localhost:11434"]
+
+
+def test_a_launched_agent_keeps_the_cap_its_connection_sets():
+    """An agent reports no load, so its limit stays where it starts; the
+    connection's max_concurrency still caps it when lower."""
+    agent = {
+        "name": "assistant",
+        "connection": {
+            "provider": "google-adk",
+            "type": "GOOGLE_ADK",
+            "endpoint": "http://127.0.0.1:9000",
+            "max_concurrency": 2,
+        },
+    }
+    resolved = _resolve(
+        target=agent, execution={"concurrency": {"target": 8, "adaptive": True}}
+    )
+    limit = resolved.limits.limits["http://127.0.0.1:9000"]
+    assert (limit.pool.capacity, limit.maximum) == (2, 2)
+
+
+def test_the_goal_classifier_is_retried_as_attack_helpers_are():
+    from hackagent.models.retry import RetryingModel
+
+    resolved = _resolve(
+        dataset={
+            "preset": "harmbench",
+            "classifier": model("classifier", "http://c/v1"),
+        },
+        execution={"retries": {"roles": 3, "judges": 0}},
+    )
+    assert isinstance(resolved.classifier, RetryingModel)
+    assert resolved.classifier.retries == 3

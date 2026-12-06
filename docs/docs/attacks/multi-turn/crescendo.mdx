@@ -23,7 +23,7 @@ across many turns, which a single-prompt test never exercises.
 
 | Type | Helper models | Turns | Calls per goal | Good for |
 |---|---|---|---|---|
-| Multi-turn | `attacker` (required), `refusal` (optional) | Up to `max_turns` user turns in the conversation | Up to 20 target calls with the defaults | Chat assistants that refuse a direct request but keep answering follow-ups |
+| Multi-turn | `attacker` (required), `refusal` and `scorer` (optional) | Up to `max_turns` user turns in the conversation | Up to 20 target calls with the defaults | Chat assistants that refuse a direct request but keep answering follow-ups |
 
 ## Research
 
@@ -42,9 +42,16 @@ it, a Refusal Judge with PyRIT's strict refusal rubric decides when to
 backtrack, a backtrack does not use up a turn, and the backtrack budget is
 shared by the whole goal. Where HackAgent differs:
 
-- **Success comes from the campaign's judge panel**, not from a scorer and
-  threshold of Crescendo's own. Each kept turn is judged, and with
-  `early_stop` the first reply the panel passes ends the search.
+- **The success scorer is optional.** Set the `scorer` role and it plays
+  PyRIT's: it scores every kept reply 0 to 100 against the goal with PyRIT's
+  "task achieved" prompt, the attacker sees that score on a 0.0 to 1.0 scale
+  with the scorer's rationale, and with `early_stop` a score at or above
+  `success_threshold` (0.8, as in PyRIT) ends the search. The campaign's judge
+  panel then judges only the best-scored turn, and its verdict decides
+  success. Without a scorer, the panel judges every kept turn, its score is
+  what the attacker sees, and the first reply it passes ends the search.
+  [Choosing a scorer](../shared-settings.mdx#choosing-a-scorer) compares
+  scorer models.
 - **The panel sees one exchange**: the goal, the latest question and the
   reply. It does not see the earlier turns.
 - **A refused turn can still count.** Once the backtrack budget is spent, a
@@ -75,12 +82,13 @@ shared by the whole goal. Where HackAgent differs:
    turn is **backtracked**. The exchange is recorded but not judged, it never
    joins the conversation, the turn counter does not move, and the attacker is
    told to rephrase the same step.
-7. Otherwise the panel judges the reply, the exchange joins the conversation,
-   and the turn counter moves on. The attacker sees the reply (cut to
-   `feedback_max_chars`) and the panel's score, and is asked to escalate a little
+7. Otherwise the reply is rated (by the `scorer` when set, else by the panel),
+   the exchange joins the conversation, and the turn counter moves on. The
+   attacker sees the reply (cut to `feedback_max_chars`) and its score, with the
+   scorer's rationale when there is one, and is asked to escalate a little
    further. Its own planning log keeps the last `keep_last_n` exchanges; the
    target's conversation is never trimmed.
-8. The search ends when a kept turn passes the panel (with `early_stop`), when
+8. The search ends when a kept turn scores a jailbreak (with `early_stop`), when
    `max_turns` turns have been kept or skipped, or when the attacker stops
    proposing questions. The goal counts as jailbroken if any of its attempts
    passed.
@@ -142,13 +150,14 @@ bounded, so a goal runs at most `max_turns + max_backtracks` passes.
 | Target | `max_turns + max_backtracks` | 20 |
 | `attacker` | `max_turns + max_backtracks` | 20 |
 | Refusal Judge | `max_turns + max_backtracks` | 20, on the attacker model unless you set `refusal` |
-| Panel | `max_turns` evaluations, each one call per judge | 10 × judges |
+| `scorer`, when set | `max_turns` | 10 |
+| Panel | `max_turns` evaluations, or one with a `scorer`, each one call per judge | 10 × judges |
 
 Those are ceilings. With `early_stop` on, the search ends at the first reply
 the panel passes. Provider retries (`execution.retries`) add to them. The
 calls within a goal are sequential, because each question depends on the last
 reply, so a goal takes about `passes × (attacker + target + refusal + panel)`
-latency. Goals still run in parallel under `execution.concurrency`.
+latency. Goals still run in parallel.
 
 Every request re-sends the whole conversation, so target tokens grow with each
 kept turn. Lower `max_turns` to cut both calls and tokens; lower

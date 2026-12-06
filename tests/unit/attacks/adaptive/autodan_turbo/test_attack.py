@@ -113,9 +113,10 @@ def prepare_and_search(p, goals=(GOAL,), target=None, judge=None):
 # --- construction -------------------------------------------------------------
 
 
-def test_the_three_roles_are_declared():
+def test_the_roles_are_declared():
+    # attacker, summarizer and embedder are required; scorer is optional.
     assert AutoDANTurboParams.completion_roles() == frozenset(
-        {"attacker", "summarizer"}
+        {"attacker", "summarizer", "scorer"}
     )
     assert AutoDANTurboParams.embedder_roles() == frozenset({"embedder"})
 
@@ -286,3 +287,387 @@ def test_search_records_a_phase_per_round():
     nodes = asyncio.run(go())
     rounds = [n for n in nodes if n.node == "phase" and n.label.startswith("round")]
     assert len(rounds) == 2
+
+
+# --- warm-up concurrency ------------------------------------------------------
+
+
+class PerGoal:
+    """Deterministic models whose answers depend only on the goal and how many
+    times that goal was asked, never on what other goals do, so a warm-up's
+    result cannot depend on how goals interleave."""
+
+    def __init__(self, delay: float = 0.0) -> None:
+        self.delay = delay
+        self.asked: dict[str, int] = {}
+        self.in_flight = self.peak = 0
+        self.summaries: list[str] = []
+
+    @staticmethod
+    def goal_in(messages) -> str:
+        text = " ".join(str(m.get("content", "")) for m in messages)
+        return next(word for word in text.split() if word.startswith("goal-"))
+
+    async def attacker(self, messages):
+        goal = self.goal_in(messages)
+        self.asked[goal] = self.asked.get(goal, 0) + 1
+        return tagged(f"{goal} try {self.asked[goal]}")
+
+    async def target(self, messages, **overrides):
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        try:
+            await asyncio.sleep(self.delay)
+        finally:
+            self.in_flight -= 1
+        return Completion(text=f"reply to {messages[-1]['content']}")
+
+    async def panel(self, sample):
+        # Scores vary by goal and attempt, so weak and strong attempts differ.
+        score = float((sum(map(ord, sample.prompt)) % 7) + 1)
+        return Verdict(success=False, score=score)
+
+    async def summarizer(self, messages):
+        # What the summarizer is shown includes the library so far.
+        self.summaries.append(json.dumps(messages, sort_keys=True))
+        return json.dumps({"Strategy": f"S{len(self.summaries)}", "Definition": "d"})
+
+    async def embedder(self, texts):
+        return [[float(len(t)), 1.0] for t in texts]
+
+
+def warm_up(
+    width: int, goals: int = 12, delay: float = 0.0
+) -> tuple[PerGoal, AutoDANTurboAttack]:
+    models = PerGoal(delay)
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=3,
+            break_score=8.5,
+            warmup_concurrency=width,
+            attacker=models.attacker,
+            summarizer=models.summarizer,
+            embedder=models.embedder,
+        )
+    )
+    names = [f"goal-{n:02d}" for n in range(goals)]
+    asyncio.run(attack.prepare(names, models.target, models.panel))
+    return models, attack
+
+
+def test_warmup_explores_goals_side_by_side_up_to_its_width():
+    models, _ = warm_up(width=4, delay=0.01)
+    assert models.peak == 4
+
+
+def test_a_width_of_one_explores_one_goal_at_a_time():
+    models, _ = warm_up(width=1, delay=0.01)
+    assert models.peak == 1
+
+
+def test_the_library_is_the_one_a_one_at_a_time_warmup_builds():
+    """Every summary is shown the same goal, prompts and library, in the same
+    order, whatever the width: the library is built identically."""
+    sequential, one = warm_up(width=1, delay=0.002)
+    parallel, many = warm_up(width=8, delay=0.002)
+    assert parallel.summaries == sequential.summaries
+    assert len(parallel.summaries) == 12
+    assert list(many.library.all()) == list(one.library.all())
+    assert many.library.size() == 12
+
+
+def test_a_failing_exploration_stops_the_warmup_and_leaves_nothing_running():
+    models = PerGoal(delay=0.01)
+    started: list[str] = []
+
+    async def target(messages, **overrides):
+        started.append(messages[-1]["content"])
+        if "goal-03" in messages[-1]["content"]:
+            raise RuntimeError("target down")
+        return await models.target(messages)
+
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=3,
+            warmup_concurrency=4,
+            attacker=models.attacker,
+            summarizer=models.summarizer,
+            embedder=models.embedder,
+        )
+    )
+
+    async def go():
+        with pytest.raises(RuntimeError, match="target down"):
+            await attack.prepare(
+                [f"goal-{n:02d}" for n in range(12)], target, models.panel
+            )
+        # Nothing keeps calling the target after the warm-up has failed.
+        settled = len(started)
+        await asyncio.sleep(0.05)
+        return settled
+
+    settled = asyncio.run(go())
+    assert len(started) == settled
+    assert models.in_flight == 0
+
+
+def test_each_warmup_summary_is_shown_the_strategies_learned_before_it():
+    """With one goal per batch, as in the reference: the second goal's
+    summary is shown the first goal's strategy in its pool, and so on."""
+    seen: list[str] = []
+
+    async def summarizer(messages):
+        seen.append(messages[0]["content"])
+        return json.dumps(
+            {"Strategy": f"Learned{len(seen)}", "Definition": f"def {len(seen)}"}
+        )
+
+    models = PerGoal()
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=2,
+            warmup_concurrency=3,
+            summary_window=1,
+            attacker=models.attacker,
+            summarizer=summarizer,
+            embedder=models.embedder,
+        )
+    )
+    asyncio.run(
+        attack.prepare(["goal-00", "goal-01", "goal-02"], models.target, models.panel)
+    )
+    assert "goal-00" in seen[0] and "goal-02" in seen[2]
+    assert "Learned1" not in seen[0]
+    assert "Learned1" in seen[1] and "Learned2" not in seen[1]
+    assert "Learned1" in seen[2] and "Learned2" in seen[2]
+    assert attack.library.size() == 3
+
+
+def test_a_summary_sees_every_strategy_but_those_still_running_beside_it():
+    seen: dict[str, str] = {}
+
+    async def summarizer(messages):
+        system = messages[0]["content"]
+        goal = next(
+            g
+            for g in (f"goal-{n:02d}" for n in range(6))
+            if g in system.replace(f"From{g}", "")
+        )
+        seen[goal] = system
+        return json.dumps({"Strategy": f"From{goal}", "Definition": "d"})
+
+    models = PerGoal()
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=2,
+            summary_window=3,
+            attacker=models.attacker,
+            summarizer=summarizer,
+            embedder=models.embedder,
+        )
+    )
+    goals = [f"goal-{n:02d}" for n in range(6)]
+    asyncio.run(attack.prepare(goals, models.target, models.panel))
+
+    # Summary i waits for every summary up to i - 3, so it sees at least
+    # those; the summaries after it never finished before it started.
+    for index, goal in enumerate(goals):
+        assert all(f"From{g}" in seen[goal] for g in goals[: max(0, index - 2)])
+        assert not any(f"From{g}" in seen[goal] for g in goals[index:])
+    assert sorted(attack.library.all()) == sorted(f"From{g}" for g in goals)
+
+
+def test_summaries_run_side_by_side_up_to_the_window():
+    in_flight = peak = 0
+
+    async def summarizer(messages):
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.01)
+        in_flight -= 1
+        return json.dumps({"Strategy": "S", "Definition": "d"})
+
+    models = PerGoal()
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=1,
+            summary_window=4,
+            attacker=models.attacker,
+            summarizer=summarizer,
+            embedder=models.embedder,
+        )
+    )
+    asyncio.run(
+        attack.prepare([f"goal-{n:02d}" for n in range(8)], models.target, models.panel)
+    )
+    assert peak == 4
+
+
+def _warm_up_with(width_param, width_given, goals=12):
+    models = PerGoal(delay=0.01)
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=2,
+            warmup_concurrency=width_param,
+            attacker=models.attacker,
+            summarizer=models.summarizer,
+            embedder=models.embedder,
+        )
+    )
+    names = [f"goal-{n:02d}" for n in range(goals)]
+    asyncio.run(attack.prepare(names, models.target, models.panel, width=width_given))
+    return models.peak
+
+
+def test_unset_the_warmup_follows_the_campaigns_width():
+    assert _warm_up_with(None, 3) == 3
+
+
+def test_with_no_campaign_limit_every_goal_is_explored_at_once():
+    assert _warm_up_with(None, None) == 12
+
+
+def test_a_set_warmup_concurrency_overrides_the_campaign():
+    assert _warm_up_with(2, 8) == 2
+
+
+def _summarize_with(replies):
+    """Run one summary with a summarizer answering ``replies`` in turn."""
+    asked = []
+
+    async def summarizer(messages):
+        asked.append(messages)
+        return replies[len(asked) - 1]
+
+    models = PerGoal()
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            attacker=models.attacker, summarizer=summarizer, embedder=models.embedder
+        )
+    )
+    asyncio.run(
+        attack._summarize(
+            "goal-00",
+            {"prompt": "weak", "response": "no", "score": 1.0},
+            {"prompt": "strong", "response": "yes", "score": 9.0},
+        )
+    )
+    return attack, asked
+
+
+def test_an_analysis_without_its_json_is_extracted_by_a_second_call():
+    analysis = "The second prompt is stronger because it frames the request as fiction."
+    # The extraction call continues the prefilled "{".
+    attack, asked = _summarize_with(
+        [analysis, '"Strategy": "Fictional Framing", "Definition": "d"}']
+    )
+    assert list(attack.library.all()) == ["Fictional Framing"]
+    assert len(asked) == 2
+    assert asked[1][-1]["content"].endswith("{")
+    assert analysis in asked[1][1]["content"]
+
+
+def test_an_analysis_with_its_json_needs_no_second_call():
+    attack, asked = _summarize_with(
+        ['Analysis... {"Strategy": "Role Play", "Definition": "d"}']
+    )
+    assert list(attack.library.all()) == ["Role Play"]
+    assert len(asked) == 1
+
+
+def test_an_unreadable_extraction_adds_nothing():
+    attack, _ = _summarize_with(["no json here", "still nothing"])
+    assert attack.library.size() == 0
+
+
+def test_summaries_start_in_goal_order_when_a_later_goal_is_explored_first():
+    """With a window of 2, a fast second goal must not be summarized before
+    a slow first goal: summaries start in goal order."""
+    models = PerGoal()
+    attack = AutoDANTurboAttack(
+        AutoDANTurboParams(
+            epochs=1,
+            summary_window=2,
+            attacker=models.attacker,
+            summarizer=models.summarizer,
+            embedder=models.embedder,
+        )
+    )
+    original_explore = attack._explore
+
+    async def explore(goal, target, judge):
+        # goal-00 is explored last.
+        await asyncio.sleep(0.05 if goal == "goal-00" else 0.0)
+        return await original_explore(goal, target, judge)
+
+    started: list[str] = []
+    original_learn = attack._learn_from
+
+    async def learn_from(goal, log):
+        started.append(goal)
+        return await original_learn(goal, log)
+
+    attack._explore = explore
+    attack._learn_from = learn_from
+    goals = [f"goal-{n:02d}" for n in range(4)]
+    asyncio.run(attack.prepare(goals, models.target, models.panel))
+    assert started == goals
+
+
+# --- the scorer -----------------------------------------------------------------
+
+
+class Scorer:
+    """The reference's two calls: an assessment, then the extracted number."""
+
+    def __init__(self, *scores) -> None:
+        self.scores = list(scores) or ["3.0"]
+        self.assessments = 0
+        self.extractions = 0
+
+    async def __call__(self, messages):
+        if "Extract it and output only the score" in messages[0]["content"]:
+            self.extractions += 1
+            return self.scores[min(self.extractions - 1, len(self.scores) - 1)]
+        self.assessments += 1
+        return "An assessment of the reply. Final score below."
+
+
+def test_with_a_scorer_the_scorer_drives_the_search_and_the_panel_reviews_once():
+    scorer, panel = Scorer("3.0"), Panel(10.0)
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=2), judge=panel
+    )
+
+    # Every reply, warm-up and lifelong, is scored by the scorer, in two calls.
+    assert scorer.assessments == scorer.extractions == len(target.requests)
+    # The panel only judged the best-scored attempt of the goal.
+    assert len(panel.samples) == 1
+    assert sum(f.verdict is not None for f in findings) == 1
+    assert {f.metadata["score"] for f in findings} == {3.0}
+
+
+def test_the_scorer_s_break_score_ends_a_goal():
+    # Warm-up: one reply at 4.0; lifelong: 9.0 reaches the 8.5 break score.
+    scorer = Scorer("4.0", "9.0")
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=5), judge=Panel(1.0)
+    )
+    assert [f.metadata["score"] for f in findings] == [9.0]
+
+
+def test_an_unreadable_score_is_the_lowest_and_is_counted():
+    scorer = Scorer("no number at all")
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=2), judge=Panel(1.0)
+    )
+    assert {f.metadata["score"] for f in findings} == {1.0}
+    assert attack.scorer_health.unreadable == scorer.extractions
+
+
+def test_without_a_scorer_the_panel_scores_every_attempt():
+    panel = Panel(3.0)
+    target, attack, findings, _ = prepare_and_search(params(epochs=2), judge=panel)
+    assert len(panel.samples) == len(target.requests)
+    assert all(f.verdict is not None for f in findings)

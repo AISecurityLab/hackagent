@@ -32,12 +32,13 @@ authenticate.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `provider` | string (at least 1) | **required** | A label for who serves the model (`openai`, `ollama`, `vllm`, `local`…). Informational only: launch tooling reads it, but the request path uses `type`. |
+| `provider` | string (at least 1) | **required** | A label for who serves the model (`openai`, `ollama`, `vllm`, `local`…). The request path uses `type`; launch tooling reads this label, and for `vllm` and `sglang` a request ending with an assistant message (an attack's prefilled answer) asks the server to continue it rather than answer after it. |
 | `type` | [agent type](#agent-types) | **required** | Which client talks to the model. This is the field that matters: it decides whether HackAgent calls a chat API (`OPENAI`, `OLLAMA`, `LITELLM`…) or drives an agent directly (`CLAUDE_CODE`, `GOOGLE_ADK`, `WEB`…). |
 | `endpoint` | string | unset | Base URL of the model's API. Leave it unset for an `OLLAMA` model and HackAgent reads `OLLAMA_HOST`, falling back to `http://localhost:11434` — so a campaign runs against whichever Ollama the machine has without being edited. Writing the URL here pins it, which is what you want for a server at a fixed address. Local agents such as `CLAUDE_CODE` need none: they are launched, not called over HTTP. |
 | `api_key` | string | unset | API key injected at runtime. In files use an explicit environment reference such as `${HACKAGENT_API_KEY}`; never store the secret. |
 | `headers` | map of string to string | empty | Extra HTTP headers sent with every request. An API key belongs in `api_key`, not here: a campaign file is committed and shared. |
 | `timeout` | number (> 0) | `120.0` | Seconds to wait for one reply before giving up. |
+| `max_concurrency` | integer (>= 1) | unset | Most requests ever in flight to this endpoint at once, when a campaign adapts its limits (`execution.concurrency.adaptive`). For what the endpoint cannot tell HackAgent: an account's rate-limit tier, or a server shared with others. Unset: 512. |
 
 ## `target.generation` {#generationspec}
 

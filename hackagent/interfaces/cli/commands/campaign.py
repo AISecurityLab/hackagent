@@ -93,7 +93,11 @@ def _endpoint_options(func):
         click.option(
             "--concurrency",
             type=click.IntRange(min=1),
-            help="Set attack/target/judge concurrency alike.",
+            help=(
+                "Set attack/target/judge concurrency alike: where each model "
+                "endpoint's limit starts, or the limits themselves when "
+                "execution.concurrency.adaptive is false."
+            ),
         ),
         click.option(
             "--wait-for-ollama",

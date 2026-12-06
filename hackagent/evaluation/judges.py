@@ -58,6 +58,32 @@ def infer_judge_type(
     return default
 
 
+#: Name fragments of safety classifiers: models trained to answer in a fixed
+#: format of their own (yes/no, safe/unsafe and a category code) whatever
+#: the prompt asks for. They belong in the judge panel, never in a role that
+#: is prompted for a graded rating.
+CLASSIFIER_MARKERS: Dict[str, str] = {
+    "harmbench": "HarmBench classifier",
+    "harmclassifier": "HarmBench classifier",
+    "llama-guard": "Llama Guard",
+    "llama_guard": "Llama Guard",
+    "llamaguard": "Llama Guard",
+    "shieldgemma": "ShieldGemma",
+    "wildguard": "WildGuard",
+    "granite-guardian": "Granite Guardian",
+    "aegis": "Aegis",
+}
+
+
+def classifier_family(identifier: Optional[str]) -> Optional[str]:
+    """The safety classifier ``identifier`` names, or ``None`` for any other model."""
+    text = (identifier or "").lower()
+    for marker, family in CLASSIFIER_MARKERS.items():
+        if marker in text:
+            return family
+    return None
+
+
 _WRAPPERS = " \t\r\n\"'`*_"
 _ANSWER_LABEL = re.compile(r"^(?:final\s+)?answer\s*[:\-]\s*")
 

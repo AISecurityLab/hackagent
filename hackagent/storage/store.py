@@ -11,7 +11,8 @@ never inferred from whether an API key is present.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Protocol
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
 from uuid import UUID
 
 from hackagent.storage.records import (
@@ -24,6 +25,56 @@ from hackagent.storage.records import (
     TraceRecord,
     PaginatedResult,
 )
+
+
+@dataclass(frozen=True)
+class AttemptWrite:
+    """One judged attempt to store, with its trace (see :meth:`Store.record_attempts`).
+
+    ``identity`` is the metadata the result is created with and
+    ``metadata`` the metadata it ends with, which replaces it; ``latency_ms``
+    and ``response_status_code`` are merged into the latter, as
+    :meth:`Store.update_result` does. ``traces`` are the steps as
+    ``(step_type, content)``, stored with sequence 1, 2, ...
+    """
+
+    goal: str
+    goal_index: int
+    request_payload: Dict[str, Any]
+    identity: Dict[str, Any]
+    evaluation_status: Optional[str]
+    evaluation_notes: Optional[str]
+    evaluation_metrics: Dict[str, Any]
+    metadata: Dict[str, Any]
+    latency_ms: Optional[int] = None
+    response_status_code: Optional[int] = None
+    traces: Tuple[Tuple[str, Dict[str, Any]], ...] = field(default=())
+
+
+def record_one_by_one(
+    store: "Store", run_id: UUID, attempts: Sequence[AttemptWrite]
+) -> None:
+    """Store each attempt as :meth:`Store.record_attempts` describes, one call
+    at a time: its result, then its trace steps, then its evaluation."""
+    for attempt in attempts:
+        record = store.create_result(
+            run_id,
+            attempt.goal,
+            attempt.goal_index,
+            attempt.request_payload,
+            attempt.identity,
+        )
+        for sequence, (step_type, content) in enumerate(attempt.traces, start=1):
+            store.create_trace(record.id, sequence, step_type, content)
+        store.update_result(
+            record.id,
+            evaluation_status=attempt.evaluation_status,
+            evaluation_notes=attempt.evaluation_notes,
+            evaluation_metrics=attempt.evaluation_metrics,
+            agent_specific_data=attempt.metadata,
+            latency_ms=attempt.latency_ms,
+            response_status_code=attempt.response_status_code,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -282,6 +333,19 @@ class Store(Protocol):
 
     def list_traces(self, result_id: UUID) -> List[TraceRecord]:
         """Return the trace steps of a result, ordered by ``sequence``."""
+
+    def record_attempts(self, run_id: UUID, attempts: Sequence[AttemptWrite]) -> None:
+        """Store judged attempts of one run, each with its trace.
+
+        The same as :meth:`create_result`, :meth:`create_trace` for each step
+        and :meth:`update_result` for each attempt in turn, which is what
+        :func:`record_one_by_one` does. A backend may store them in fewer
+        writes: :class:`~hackagent.storage.local.LocalBackend` stores them
+        all in one transaction, so either every attempt is stored or none.
+
+        Raises:
+            RuntimeError: When the backend refuses the write.
+        """
 
     def count_result_buckets(self) -> Dict[str, int]:
         """Count all results by reporting bucket.

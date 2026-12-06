@@ -44,8 +44,10 @@ class ConnectionSpec(BaseModel):
         min_length=1,
         description=(
             "A label for who serves the model (``openai``, ``ollama``, ``vllm``, "
-            "``local``…). Informational only: launch tooling reads it, but the "
-            "request path uses ``type``."
+            "``local``…). The request path uses ``type``; launch tooling reads "
+            "this label, and for ``vllm`` and ``sglang`` a request ending with "
+            "an assistant message (an attack's prefilled answer) asks the server "
+            "to continue it rather than answer after it."
         ),
     )
     type: AgentType = Field(
@@ -85,6 +87,16 @@ class ConnectionSpec(BaseModel):
     )
     timeout: PositiveFloat = Field(
         default=120.0, description="Seconds to wait for one reply before giving up."
+    )
+    max_concurrency: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Most requests ever in flight to this endpoint at once, when a campaign "
+            "adapts its limits (``execution.concurrency.adaptive``). For what the "
+            "endpoint cannot tell HackAgent: an account's rate-limit tier, or a "
+            "server shared with others. Unset: 512."
+        ),
     )
 
 

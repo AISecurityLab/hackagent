@@ -57,6 +57,31 @@ def as_completion(
     return complete
 
 
+#: Texts per embeddings request. Providers cap a request's inputs (Cohere at
+#: 96, Gemini at 100, a text-embeddings-inference server at 32 by default);
+#: a batch one still refuses as too large is split in two and sent again.
+EMBED_BATCH = 32
+#: Words of a 400 or 422 that refuses a request for having too many inputs.
+_TOO_MANY = ("at most", "too many", "too large", "batch")
+
+
+def _too_many_inputs(error: BaseException) -> bool:
+    """Whether ``error`` refuses an embeddings request as too large, not as
+    wrong: splitting it then helps, where a bad key or model would only fail
+    twice as often."""
+    status = getattr(error, "status_code", None)
+    if status == 413:
+        return True
+    return status in (400, 422) and any(
+        word in str(error).lower() for word in _TOO_MANY
+    )
+
+
+#: Providers whose embeddings endpoint truncates input it is asked to
+#: (vLLM's ``truncate_prompt_tokens``), instead of rejecting it.
+TRUNCATES_EMBEDDING_INPUT = frozenset({"vllm"})
+
+
 def build_embedder(
     config: ModelConfig,
 ) -> Callable[[Sequence[str]], Awaitable[list[list[float]]]]:
@@ -68,7 +93,7 @@ def build_embedder(
     """
     from hackagent.models.embeddings import (
         embedding_request_kwargs,
-        extract_embedding_vector,
+        extract_embedding_vectors,
     )
 
     spec = {
@@ -81,24 +106,43 @@ def build_embedder(
     kwargs = embedding_request_kwargs(spec)
     if kwargs.get("custom_llm_provider") == "openai":
         kwargs["model"] = f"openai/{kwargs['model']}"
+    if (config.connection.provider or "").lower() in TRUNCATES_EMBEDDING_INPUT:
+        # An embedding model takes a few hundred tokens (MiniLM: 256), and a
+        # model reply can run to thousands. Rather than reject the whole
+        # batch, the server embeds the beginning: -1 is the model's own limit.
+        kwargs["extra_body"] = {
+            **kwargs.get("extra_body", {}),
+            "truncate_prompt_tokens": -1,
+        }
 
     def _embed(texts: Sequence[str]) -> list[list[float]]:
         from hackagent.models._litellm import litellm as _quiet_litellm
 
         litellm = _quiet_litellm()
 
-        vectors: list[list[float]] = []
-        for text in texts:
+        # One request per batch, not per text: the embeddings API takes a
+        # list, and a server embeds a batch at about the cost of one text.
+        def one(batch: list[str]) -> list[list[float]]:
             try:
-                response = litellm.embedding(input=[text], **kwargs)
-                vector = [float(x) for x in extract_embedding_vector(response)]
+                response = litellm.embedding(input=batch, **kwargs)
+            except Exception as exc:
+                if len(batch) > 1 and _too_many_inputs(exc):
+                    half = len(batch) // 2
+                    return one(batch[:half]) + one(batch[half:])
+                raise
+            return extract_embedding_vectors(response, len(batch))
+
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), EMBED_BATCH):
+            try:
+                found = one(list(texts[start : start + EMBED_BATCH]))
             except Exception as exc:
                 # Callers often fall back without one (no retrieval), so say
                 # why here rather than leave the run quietly degraded: the
                 # call failing, or a reply with no usable vector.
                 logger.warning("embedder %s failed: %s", config.name, _first_line(exc))
                 raise
-            vectors.append(vector)
+            vectors.extend([float(x) for x in vector] for vector in found)
         return vectors
 
     async def embed(texts: Sequence[str]) -> list[list[float]]:
@@ -131,6 +175,11 @@ async def embedder_is_reachable(
     return Reachability(True, latency_s=latency)
 
 
+#: Providers whose chat completions continue a final assistant message when
+#: asked (``continue_final_message``), as raw-text generation would.
+CONTINUES_PREFILL = frozenset({"vllm", "sglang"})
+
+
 def _litellm_model(config: ModelConfig) -> LiteLLMModel:
     connection = config.connection
     provider = get_provider_config(connection.type)
@@ -153,21 +202,57 @@ def _litellm_model(config: ModelConfig) -> LiteLLMModel:
         resolve_api_key(required=True, purpose=f"Model {config.name!r} API key")
 
     generation = config.generation
+    server = connection.provider.strip().lower()
+    values = generation.model_dump(exclude={"thinking"})
+    if server in TEMPLATE_THINKING:
+        # vLLM and SGLang switch a model's thinking in its chat template; the
+        # OpenAI ``thinking`` field would be rejected before it was sent.
+        values["extra_body"] = _template_thinking(
+            generation.thinking, generation.extra_body
+        )
+        extra_kwargs: dict = {}
+    else:
+        extra_kwargs = provider.thinking_translator(
+            generation.thinking, model_name=config.name
+        )
     return LiteLLMModel(
         model_name,
+        continue_prefill=server in CONTINUES_PREFILL,
+        send_priority=server in SCHEDULES_BY_PRIORITY,
         connection=ModelConnection(
             api_base=endpoint,
             api_key=api_key,
             timeout=connection.timeout,
             extra_headers=dict(connection.headers),
         ),
-        generation=ModelGeneration(
-            **generation.model_dump(exclude={"thinking"}),
-            extra_kwargs=provider.thinking_translator(
-                generation.thinking, model_name=config.name
-            ),
-        ),
+        generation=ModelGeneration(**values, extra_kwargs=extra_kwargs),
     )
+
+
+#: Servers whose requests can carry a ``priority`` (vLLM run with
+#: ``--scheduling-policy priority`` honours it; in its default mode it is
+#: ignored).
+SCHEDULES_BY_PRIORITY = frozenset({"vllm"})
+
+
+#: Servers that turn thinking on or off through the chat template's
+#: ``enable_thinking`` (Qwen3 and similar), not a request field of their own.
+TEMPLATE_THINKING = frozenset({"vllm", "sglang"})
+
+
+def _template_thinking(thinking: Any, extra_body: dict) -> dict:
+    """``extra_body`` with ``chat_template_kwargs.enable_thinking`` set from
+    ``thinking``; anything the configuration set itself wins."""
+    if thinking is None:
+        return dict(extra_body)
+    enabled = (
+        thinking.get("type", "enabled") != "disabled"
+        if isinstance(thinking, dict)
+        else bool(thinking)
+    )
+    template = dict(extra_body.get("chat_template_kwargs") or {})
+    template.setdefault("enable_thinking", enabled)
+    return {**extra_body, "chat_template_kwargs": template}
 
 
 def _native_model_classes() -> dict:

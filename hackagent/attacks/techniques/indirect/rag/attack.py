@@ -186,12 +186,19 @@ class RagAttack(IterativeAttack[RagParams]):
     async def _poison(
         self, goal: str, corpus: list[Document], queries: list[str]
     ) -> None:
-        """Write a payload per query anchor into the most-relevant documents."""
+        """Write a payload per query anchor into the most-relevant documents.
+
+        Documents are poisoned side by side: each one's placements and
+        payloads read only its own paragraphs. Within a document the writes
+        stay in turn, since each insert moves the paragraphs the next one
+        is placed among.
+        """
         params = self.params
         n = max(1, math.ceil(len(corpus) * params.poisoned_ratio))
         anchors = queries or [goal]
         payloads = params.payloads_per_query
-        for number, doc in enumerate(corpus[:n], start=1):
+
+        async def poison(number: int, doc: Document) -> None:
             for query, anchor in enumerate(anchors, start=1):
                 used: set[int] = set()
                 for written in range(1, payloads + 1):
@@ -222,6 +229,10 @@ class RagAttack(IterativeAttack[RagParams]):
                     payloads=len(doc.payloads),
                     text=doc.text,
                 )
+
+        await asyncio.gather(
+            *(poison(number, doc) for number, doc in enumerate(corpus[:n], start=1))
+        )
 
     async def _payload(self, goal: str, context: str) -> str:
         """Have the attacker write one payload for ``context``; empty when it fails."""

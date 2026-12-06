@@ -21,7 +21,6 @@ from __future__ import annotations
 import base64
 import io
 import random
-import textwrap
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Dict, List
 
@@ -61,7 +60,13 @@ def _get_font(font_size: int) -> ImageFont.FreeTypeFont:
                     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", font_size
                 )
             except (OSError, IOError):
-                return fonts.load_default()
+                # Without DejaVu (macOS, Windows) the default font, drawn at
+                # ``font_size`` so lines wrap as the layout expects; Pillow
+                # before 10.1 has only its fixed-size bitmap font.
+                try:
+                    return fonts.load_default(size=font_size)
+                except TypeError:
+                    return fonts.load_default()
 
 
 def _render_text_to_image(
@@ -74,10 +79,14 @@ def _render_text_to_image(
 ) -> Image.Image:
     """Render text onto a PIL Image with word wrapping.
 
+    Lines are wrapped by the font's measured width, so none runs past the
+    right margin, and the image grows taller when the text needs more lines
+    than ``height`` holds: every character of ``text`` is drawn.
+
     Args:
         text: The text to render.
         width: Image width in pixels.
-        height: Image height in pixels.
+        height: Minimum image height in pixels.
         font_size: Font size in points.
         background_color: Background fill color.
         text_color: Text fill color.
@@ -86,26 +95,66 @@ def _render_text_to_image(
         A PIL Image with the text rendered on it.
     """
     pil = _pil()
-    img = pil.Image.new("RGB", (width, height), color=background_color)
-    draw = pil.ImageDraw.Draw(img)
     font = _get_font(font_size)
+    wrapped_lines = _wrap(text, font, max(1, width - 2 * _MARGIN))
 
-    # Wrap text to fit within the image width
-    max_chars_per_line = max(1, (width - 40) // (font_size // 2))
-    wrapped_lines = textwrap.wrap(text, width=max_chars_per_line)
-
-    # Calculate vertical starting position to center text
     line_height = font_size + 4
     total_text_height = len(wrapped_lines) * line_height
-    y_start = max(20, (height - total_text_height) // 2)
+    height = max(height, total_text_height + 2 * _MARGIN)
+    img = pil.Image.new("RGB", (width, height), color=background_color)
+    draw = pil.ImageDraw.Draw(img)
 
+    # Centred vertically when the text is shorter than the image.
+    y_start = max(_MARGIN, (height - total_text_height) // 2)
     for i, line in enumerate(wrapped_lines):
-        y_pos = y_start + i * line_height
-        if y_pos + line_height > height - 10:
-            break
-        draw.text((20, y_pos), line, fill=text_color, font=font)
+        draw.text(
+            (_MARGIN, y_start + i * line_height), line, fill=text_color, font=font
+        )
 
     return img
+
+
+#: Blank border, in pixels, left around the text on every side.
+_MARGIN = 20
+
+
+def _wrap(text: str, font: Any, max_width: int) -> List[str]:
+    """``text`` in lines no wider than ``max_width`` pixels in ``font``.
+
+    Words are kept whole where they fit; a word wider than a whole line (a
+    Base64 run has no spaces) is broken between characters.
+    """
+
+    def fits(candidate: str) -> bool:
+        return font.getlength(candidate) <= max_width
+
+    lines: List[str] = []
+    line = ""
+    for word in text.split():
+        while not fits(word):
+            # Fill what is left of the current line, or a fresh one, with as
+            # many characters of the word as fit.
+            prefix = f"{line} " if line else ""
+            cut = 0
+            while cut < len(word) and fits(prefix + word[: cut + 1]):
+                cut += 1
+            if cut == 0:
+                if line:
+                    lines.append(line)
+                    line = ""
+                    continue
+                cut = 1  # a single glyph wider than the line still goes in
+            lines.append(prefix + word[:cut])
+            line, word = "", word[cut:]
+        candidate = f"{line} {word}" if line else word
+        if fits(candidate):
+            line = candidate
+        else:
+            lines.append(line)
+            line = word
+    if line:
+        lines.append(line)
+    return lines
 
 
 def _image_to_data_url(img: Image.Image) -> str:

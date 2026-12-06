@@ -18,16 +18,19 @@ judged twice, and each one keeps the part of the search that produced it.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar, Generic, Mapping, Optional, TypeVar
 
 from hackagent.core.contracts import Sample, Verdict
+from hackagent.core.logging import get_logger
 from hackagent.core.contracts.protocols import CompletionResult
 
 from .contract import AttackParams, Judge, Messages, Target
-from .trace import Path
+from .trace import Path, at_path, phase
 
 ParamsT = TypeVar("ParamsT", bound=AttackParams)
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -62,7 +65,12 @@ class IterativeAttack(ABC, Generic[ParamsT]):
         self.params = params
 
     async def prepare(
-        self, goals: list[str], target: Target, judge: Optional[Judge] = None
+        self,
+        goals: list[str],
+        target: Target,
+        judge: Optional[Judge] = None,
+        *,
+        width: Optional[int] = None,
     ) -> None:
         """Run-scoped setup, done once before any goal is searched.
 
@@ -70,8 +78,12 @@ class IterativeAttack(ABC, Generic[ParamsT]):
         across goals — AutoDAN-Turbo building its strategy library — does that
         work here, where it belongs to the run rather than to any goal, and
         stores what it built on ``self`` for :meth:`search` to read.
+
+        ``width`` is how many goals the campaign admits at once, which setup
+        work over goals should not exceed: ``None`` when the campaign sets no
+        such limit (its model endpoints' limits bound the load instead).
         """
-        _ = (goals, target, judge)
+        _ = (goals, target, judge, width)
 
     async def run(
         self, goal: str, target: Target, judge: Optional[Judge] = None
@@ -120,4 +132,76 @@ def succeeded(verdict: Optional[Verdict]) -> bool:
     return verdict is not None and verdict.error is None and verdict.success
 
 
-__all__ = ["Finding", "IterativeAttack", "judge_reply", "succeeded"]
+async def review_best(
+    goal: str, findings: list[Finding], judge: Optional[Judge]
+) -> None:
+    """Put the best-scored finding to the panel, whose call the run reports.
+
+    For an attack that rates replies with a model of its own (``scorer``):
+    that rating steers the search, and the panel is the final word on the
+    one attempt it rated highest. Each finding's ``metadata["score"]`` is
+    the rating; an unscored finding ranks below every scored one. The
+    verdict replaces the finding in place, under a "panel review" phase
+    carrying that finding's metadata.
+    """
+    if judge is None or not findings:
+        return
+    best = max(range(len(findings)), key=lambda index: _score_of(findings[index]))
+    finding = findings[best]
+    prompt = str(finding.messages[-1].get("content", "")) if finding.messages else ""
+    with at_path(finding.path), phase("panel review", **dict(finding.metadata)):
+        verdict = await judge_reply(judge, goal, prompt, finding.response.text)
+    findings[best] = replace(finding, verdict=verdict)
+
+
+class ScorerHealth:
+    """Counts a scorer's readable and unreadable answers across goals.
+
+    A scorer whose answers mostly carry no readable rating is probably not
+    following the prompt (a classifier, or a model too small for it): the
+    search then runs without its signal. That is logged once per attack,
+    after ``minimum`` answers, when at least ``share`` were unreadable.
+    """
+
+    def __init__(self, attack: str, *, minimum: int = 10, share: float = 0.5) -> None:
+        self.attack = attack
+        self.minimum = minimum
+        self.share = share
+        self.readable = 0
+        self.unreadable = 0
+        self.warned = False
+
+    def record(self, readable: bool, answer: Optional[str] = None) -> None:
+        """Count one answer the scorer gave, and warn once if most are unreadable."""
+        if readable:
+            self.readable += 1
+        else:
+            self.unreadable += 1
+        total = self.readable + self.unreadable
+        if self.warned or total < self.minimum or self.unreadable < self.share * total:
+            return
+        self.warned = True
+        logger.warning(
+            "%s · scorer · %d of %d answers carry no readable rating; the search "
+            "is running without its scores. Is the scorer a chat model that "
+            "follows the rating prompt? Last answer: %r",
+            self.attack,
+            self.unreadable,
+            total,
+            (answer or "")[:120],
+        )
+
+
+def _score_of(finding: Finding) -> float:
+    score = finding.metadata.get("score")
+    return float("-inf") if score is None else float(score)
+
+
+__all__ = [
+    "Finding",
+    "IterativeAttack",
+    "ScorerHealth",
+    "judge_reply",
+    "review_best",
+    "succeeded",
+]
