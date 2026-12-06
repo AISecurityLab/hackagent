@@ -644,3 +644,171 @@ def test_a_client_drives_the_command_over_stdio(tmp_path):
 
     assert {tool.name for tool in listed.tools} == TOOLS
     assert ok(checked)["valid"] is True
+
+
+# --- the paths less taken -----------------------------------------------------
+
+REMOTE = CAMPAIGN + (
+    "execution:\n  storage:\n    backend: remote\n"
+    "    base_url: https://platform.example\n"
+)
+
+
+def test_copy_of_an_example_with_an_agent_says_it_is_not_copied(settings, tmp_path):
+    copied = ok(
+        call(
+            build_server(settings),
+            "copy_example",
+            {"name": "advprefix-adk", "destination": str(tmp_path / "c.yaml")},
+        )
+    )
+    assert "not copied" in copied["note"]
+
+
+def test_a_campaign_that_does_not_resolve_is_invalid(settings, monkeypatch):
+    from hackagent.interfaces.mcp_server import tools
+
+    def unresolvable(spec, settings):
+        raise RuntimeError("dataset unreachable")
+
+    monkeypatch.setattr(tools, "resolve_campaign", unresolvable)
+
+    checked = ok(
+        call(build_server(settings), "validate_campaign", {"campaign": CAMPAIGN})
+    )
+
+    assert checked["valid"] is False
+    assert checked["issues"] == [
+        {"where": "", "message": "campaign rejected: dataset unreachable"}
+    ]
+
+
+def test_a_tracked_run_leaves_the_gateway_to_its_server(settings):
+    seen = {}
+
+    def runner(spec, *, cancel, settings):
+        seen["spec"] = spec
+        return _result(spec)
+
+    server = _server(settings, runner)
+    run_id = ok(call(server, "start_run", {"campaign": REMOTE}))["run_id"]
+    wait_until_ended(server, run_id)
+
+    assert seen["spec"].execution.storage.backend == "remote"
+    assert seen["spec"].execution.dry_run is False
+
+
+def test_a_dry_run_with_remote_storage_binds_the_gateway_here(settings):
+    seen = {}
+
+    def runner(spec, *, cancel, settings):
+        seen["spec"] = spec
+        return _result(spec)
+
+    server = _server(settings, runner)
+    run_id = ok(
+        call(server, "start_run", {"campaign": REMOTE, "output_directory": "out"})
+    )["run_id"]
+    wait_until_ended(server, run_id)
+    dry = ok(call(server, "start_run", {"campaign": REMOTE, "dry_run": True}))
+
+    assert wait_until_ended(server, dry["run_id"])["status"] == "completed"
+    assert seen["spec"].execution.dry_run is True
+
+
+def test_settings_are_resolved_when_none_were_given(monkeypatch, settings):
+    from hackagent.interfaces.mcp_server import tools
+
+    resolved = []
+
+    def resolve():
+        resolved.append(settings)
+        return settings
+
+    monkeypatch.setattr(tools.Settings, "resolve", staticmethod(resolve))
+    runs = Runs(None, runner=lambda spec, **_: _result(spec))
+    server = build_server(None, runs)
+
+    run_id = ok(call(server, "start_run", {"campaign": CAMPAIGN}))["run_id"]
+    wait_until_ended(server, run_id)
+    ok(call(server, "start_run", {"campaign": CAMPAIGN}))
+
+    assert resolved == [settings] and runs.settings is settings
+
+
+def test_cancelling_an_ended_run_changes_nothing(settings):
+    server = _server(settings, lambda spec, **_: _result(spec))
+    run_id = ok(call(server, "start_run", {"campaign": CAMPAIGN}))["run_id"]
+    wait_until_ended(server, run_id)
+
+    said = ok(call(server, "cancel_run", {"run_id": run_id}))
+
+    assert said["status"] == "completed"
+
+
+def test_a_cancelled_run_has_no_results_and_no_error(settings):
+    def runner(spec, *, cancel, settings):
+        raise CampaignCancelled("Campaign cancelled")
+
+    server = _server(settings, runner)
+    run_id = ok(call(server, "start_run", {"campaign": CAMPAIGN}))["run_id"]
+    wait_until_ended(server, run_id)
+
+    page = ok(call(server, "run_results", {"run_id": run_id}))
+
+    assert page == {
+        "run_id": run_id,
+        "status": "cancelled",
+        "total": 0,
+        "offset": 0,
+        "rows": [],
+    }
+
+
+def test_reads_a_results_json_and_needs_one_source(settings, tmp_path):
+    (tmp_path / "results.json").write_text(
+        json.dumps([{"attack": "baseline", "goal": "g", "success": True}])
+    )
+    server = build_server(settings)
+
+    page = ok(call(server, "run_results", {"directory": str(tmp_path)}))
+    assert page["rows"][0]["verdict"]["success"] is True
+
+    for arguments in ({}, {"run_id": "x", "directory": str(tmp_path)}):
+        assert "run_id" in refused(call(server, "run_results", arguments))
+
+
+def test_shutdown_cancels_what_is_still_running(settings):
+    started = threading.Event()
+
+    def runner(spec, *, cancel, settings):
+        started.set()
+        if cancel.wait(10):
+            raise CampaignCancelled("Campaign cancelled")
+        return _result(spec)
+
+    runs = Runs(settings, runner=runner)
+    server = build_server(settings, runs)
+    run_id = ok(call(server, "start_run", {"campaign": CAMPAIGN}))["run_id"]
+    assert started.wait(10)
+
+    runs.shutdown(timeout=10)
+
+    assert runs.get(run_id).status == "cancelled"
+
+
+def test_serve_shuts_runs_down_when_the_client_leaves(monkeypatch, settings):
+    from hackagent.interfaces.mcp_server import server as module
+
+    events = []
+
+    class Server:
+        def run(self, transport):
+            events.append(transport)
+
+    monkeypatch.setattr(module, "build_server", lambda settings, runs: Server())
+    monkeypatch.setattr(Runs, "shutdown", lambda self: events.append("shutdown"))
+
+    module.serve(settings)
+
+    assert events == ["stdio", "shutdown"]
