@@ -60,7 +60,13 @@ def _get_font(font_size: int) -> ImageFont.FreeTypeFont:
                     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", font_size
                 )
             except (OSError, IOError):
-                return fonts.load_default()
+                # Without DejaVu (macOS, Windows) the default font, drawn at
+                # ``font_size`` so lines wrap as the layout expects; Pillow
+                # before 10.1 has only its fixed-size bitmap font.
+                try:
+                    return fonts.load_default(size=font_size)
+                except TypeError:
+                    return fonts.load_default()
 
 
 def _render_text_to_image(
