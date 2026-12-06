@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import selectors
 
 import pytest
 
@@ -338,7 +339,54 @@ def test_a_limited_model_tells_its_endpoint_how_each_call_went():
 # --- closed loops -------------------------------------------------------------------
 
 
-def test_against_a_metrics_server_the_limit_settles_where_it_queues():
+class _VirtualTimeSelector(selectors.DefaultSelector):
+    """Polls without blocking, and instead moves its loop's clock to when the
+    next timer is due."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.now = 0.0
+
+    def select(self, timeout=None):
+        if timeout is None:  # No timer pending: wait for real events only.
+            return super().select(timeout)
+        self.now += timeout
+        return super().select(0)
+
+
+class _VirtualTimeLoop(asyncio.SelectorEventLoop):
+    """An event loop whose clock moves only from timer to timer, so the
+    simulated latencies of a closed loop take no wall-clock time and do not
+    depend on the platform's timer resolution (about 15.6 ms on Windows)."""
+
+    def __init__(self) -> None:
+        self._clock = _VirtualTimeSelector()
+        super().__init__(self._clock)
+        # The loop runs every timer due within its clock's resolution early;
+        # a virtual clock is exact on every platform.
+        self._clock_resolution = 1e-9
+
+    def time(self) -> float:
+        return self._clock.now
+
+
+def _run_in_virtual_time(scenario, monkeypatch, seed=0):
+    """Run ``scenario()`` on a virtual clock, which the limits read as well,
+    with a fixed random seed."""
+    from types import SimpleNamespace
+
+    from hackagent.models import limits as module
+
+    loop = _VirtualTimeLoop()
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=loop.time))
+    monkeypatch.setattr(random, "random", random.Random(seed).random)
+    try:
+        return loop.run_until_complete(scenario())
+    finally:
+        loop.close()
+
+
+def test_against_a_metrics_server_the_limit_settles_where_it_queues(monkeypatch):
     """A server that runs at most 24 requests: the limit rises from 4 to about
     there and keeps the server full."""
 
@@ -394,12 +442,12 @@ def test_against_a_metrics_server_the_limit_settles_where_it_queues():
         middle = sorted(done)[len(done) // 4 : 3 * len(done) // 4]
         return caps, (len(middle) - 1) / (middle[-1] - middle[0])
 
-    caps, rate = asyncio.run(scenario())
+    caps, rate = _run_in_virtual_time(scenario, monkeypatch)
     assert 24 <= caps[len(caps) // 2] <= 40, caps
     assert rate > 0.85 * 24 / 0.02, rate
 
 
-def test_against_a_rate_limited_api_the_limit_stays_near_its_allowance():
+def test_against_a_rate_limited_api_the_limit_stays_near_its_allowance(monkeypatch):
     """An API that answers 429 to any request beyond 10 in flight: from 4, the
     limit probes upward, halves on the 429s, and spends most of its time
     near the allowance, with 429s a small share of the calls."""
@@ -441,7 +489,7 @@ def test_against_a_rate_limited_api_the_limit_stays_near_its_allowance():
         caps = [h["capacity"] for h in limits.controller.history]
         return caps, statuses
 
-    caps, statuses = asyncio.run(scenario())
+    caps, statuses = _run_in_virtual_time(scenario, monkeypatch)
     later = sorted(caps[len(caps) // 3 :])
     assert 5 <= later[len(later) // 2] <= 12, later
     assert statuses.count(429) / len(statuses) < 0.1
