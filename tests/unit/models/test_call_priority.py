@@ -87,3 +87,42 @@ def test_a_synchronous_call_also_drops_a_refused_priority(monkeypatch):
         second = model.complete(QUESTION)
     assert first.text == "ok" and second.text == "ok"
     assert sent == [priority.SETUP, None, None]
+
+
+def test_a_refused_priority_is_dropped_whoever_set_it(monkeypatch):
+    # The model's config and the caller may set one too; the endpoint
+    # refuses it all the same, and the rest of the body is still sent.
+    sent = []
+
+    def completion(**kwargs):
+        body = dict(kwargs.get("extra_body") or {})
+        sent.append(body)
+        if "priority" in body:
+            raise RuntimeError("Priority scheduling is not enabled")
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {},
+        }
+
+    monkeypatch.setattr(litellm(), "completion", completion)
+    model = build_model(
+        ModelConfig.model_validate(
+            {
+                "name": "m",
+                "connection": {
+                    "provider": "vllm",
+                    "type": "OPENAI",
+                    "endpoint": "http://refuses-configured/v1",
+                },
+                "generation": {"extra_body": {"priority": 3, "top_k": 5}},
+            }
+        )
+    )
+    first = model.complete(QUESTION)
+    second = model.complete(QUESTION, extra_body={"priority": 2, "min_p": 0.1})
+    assert first.text == "ok" and second.text == "ok"
+    assert sent == [
+        {"priority": 3, "top_k": 5},
+        {"top_k": 5},
+        {"min_p": 0.1},
+    ]

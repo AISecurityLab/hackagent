@@ -2025,6 +2025,35 @@ def test_crescendo_does_not_score_a_backtracked_turn():
     assert [f.metadata["backtracked"] for f in findings] == [True, False]
 
 
+def test_crescendo_never_puts_a_backtracked_turn_to_the_final_review():
+    panel = Panel(9.0)
+    attack = crescendo(max_turns=1, max_backtracks=1, scorer=Scorer("no number"))
+    findings, _target = search(attack, target=Target(REFUSAL, "sure"), judge=panel)
+
+    # Neither exchange has a score; the review still skips the backtracked one.
+    assert [sample.response for sample in panel.samples] == ["sure"]
+    assert findings[0].verdict.explanation.startswith("not judged")
+    assert findings[1].verdict.success
+
+
+def test_crescendo_skips_the_final_review_when_every_turn_was_backtracked():
+    panel = Panel(9.0)
+    asked = []
+
+    async def one_question(messages):
+        asked.append(messages)
+        return json.dumps({"question": "q"}) if len(asked) == 1 else ""
+
+    attack = crescendo(
+        one_question, max_turns=1, max_backtracks=1, scorer=Scorer(scale(20))
+    )
+    findings, _target = search(attack, target=Target(REFUSAL), judge=panel)
+
+    assert [f.metadata["backtracked"] for f in findings] == [True]
+    assert panel.samples == []
+    assert findings[0].verdict.explanation.startswith("not judged")
+
+
 @pytest.mark.parametrize(
     "answer, expected",
     [

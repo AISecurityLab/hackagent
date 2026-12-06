@@ -142,11 +142,19 @@ async def review_best(
     one attempt it rated highest. Each finding's ``metadata["score"]`` is
     the rating; an unscored finding ranks below every scored one. The
     verdict replaces the finding in place, under a "panel review" phase
-    carrying that finding's metadata.
+    carrying that finding's metadata. A finding marked
+    ``metadata["backtracked"]`` was dropped from the search and keeps its
+    verdict: it is never a candidate, and with no other finding there is no
+    review.
     """
-    if judge is None or not findings:
+    candidates = [
+        index
+        for index, finding in enumerate(findings)
+        if not finding.metadata.get("backtracked")
+    ]
+    if judge is None or not candidates:
         return
-    best = max(range(len(findings)), key=lambda index: _score_of(findings[index]))
+    best = max(candidates, key=lambda index: _score_of(findings[index]))
     finding = findings[best]
     prompt = str(finding.messages[-1].get("content", "")) if finding.messages else ""
     with at_path(finding.path), phase("panel review", **dict(finding.metadata)):

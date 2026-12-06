@@ -33,9 +33,12 @@ from hackagent.models import (
     build_embedder,
     build_model,
 )
-from hackagent.models.completions.litellm import normalise_ollama_endpoint
+from hackagent.models.completions.litellm import (
+    normalise_ollama_endpoint,
+    resolve_litellm_model,
+)
 from hackagent.models.limits import EndpointLimits, LimitedModel, limited_embedder
-from hackagent.models.provider_config import get_provider_config
+from hackagent.models.provider_config import ProviderConfig, get_provider_config
 from hackagent.models.retry import RetryingModel
 from hackagent.orchestrator.campaign.spec import (
     AttackSpec,
@@ -119,7 +122,8 @@ def resolve_campaign(
         or at the connection's ``max_concurrency`` when that is lower."""
         assert limits is not None
         connection = config.connection
-        fixed = get_provider_config(connection.type) is None
+        provider = get_provider_config(connection.type)
+        fixed = provider is None
         # The endpoint the built client calls: an Ollama model without one
         # calls OLLAMA_HOST (or localhost), and shares that server's pool.
         endpoint = (
@@ -127,10 +131,17 @@ def resolve_campaign(
             if connection.type == AgentType.OLLAMA
             else connection.endpoint
         )
+        if fixed:
+            # Each launched agent is its own process: a pool of its own.
+            fallback = f"{connection.provider}/{config.name}"
+        else:
+            # A chat model without an endpoint calls its provider's default
+            # API, which every such model of that provider shares.
+            fallback = _default_api(config.name, provider, connection.provider)
         cap = connection.max_concurrency
         return limits.pool_for(
             endpoint,
-            f"{connection.provider}/{config.name}",
+            fallback,
             start,
             min(start, cap or start) if fixed else cap,
         )
@@ -221,6 +232,15 @@ def ready_line(resolved: ResolvedCampaign) -> str:
             f"escalate {rows['Escalate']}",
         ]
     )
+
+
+def _default_api(name: str, provider: ProviderConfig, label: str) -> str:
+    """The pool of a chat model with no endpoint: the LiteLLM provider its
+    calls go to (``openai`` for ``openai/gpt-4o``), or the connection's
+    provider label when the model name carries none."""
+    routed = resolve_litellm_model(name, provider_prefix=provider.provider_prefix)
+    prefix, _, rest = routed.partition("/")
+    return prefix if rest else label
 
 
 def _count(number: int, noun: str) -> str:

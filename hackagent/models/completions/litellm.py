@@ -163,11 +163,15 @@ class LiteLLMModel(Model):
                 **(kwargs.get("extra_body") or {}),
             }
         level = call_priority()
-        if (
-            level != NORMAL
-            and self.send_priority
-            and self.connection.api_base not in _REJECTS_PRIORITY
-        ):
+        if self.connection.api_base in _REJECTS_PRIORITY:
+            # Whoever set it, the model's config or the caller, the endpoint
+            # refuses it: the rest of the body is still sent.
+            extra_body = kwargs.get("extra_body")
+            if extra_body and "priority" in extra_body:
+                kwargs["extra_body"] = {
+                    key: value for key, value in extra_body.items() if key != "priority"
+                }
+        elif level != NORMAL and self.send_priority:
             # A server that schedules by priority runs it ahead of normal
             # calls; vLLM in its default mode ignores it.
             kwargs["extra_body"] = {

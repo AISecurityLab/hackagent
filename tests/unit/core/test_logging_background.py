@@ -163,3 +163,124 @@ def test_a_record_the_target_fails_on_does_not_stop_the_writer(monkeypatch):
         handler.close()
     assert [r.getMessage() for r in reported] == ["boom"]
     assert "after" in target.lines
+
+
+def _returns(call, timeout: float = 5.0) -> bool:
+    """Whether ``call()`` returns within ``timeout`` seconds."""
+    done = threading.Event()
+    threading.Thread(target=lambda: (call(), done.set()), daemon=True).start()
+    return done.wait(timeout)
+
+
+def test_a_record_queued_while_closing_is_not_left_behind_the_stop():
+    """A record counted after close() has flushed, but queued only once
+    close() has queued the writer's stop, must not be left behind it:
+    flush() would wait for it forever."""
+    counted = threading.Event()
+    stopping = threading.Event()
+    closing = threading.Event()
+    racing: list[threading.Thread] = []
+
+    class Held:
+        """The handler's queue, holding the racing record back until close()
+        queues the writer's stop (or a moment passes, when close() cannot
+        get there first)."""
+
+        def __init__(self, inner):
+            self.inner = inner
+
+        def put(self, item):
+            if getattr(item, "msg", None) == "racing":
+                counted.set()
+                stopping.wait(0.5)
+            elif not isinstance(item, logging.LogRecord):
+                stopping.set()
+            self.inner.put(item)
+
+        def get(self):
+            return self.inner.get()
+
+    class Racing(Recording):
+        """Logs from another thread while close() is between its flush and
+        stopping the writer."""
+
+        def flush(self):
+            if closing.is_set() and not racing:
+                racing.append(threading.Thread(target=lambda: logger.info("racing")))
+                racing[0].start()
+                counted.wait(5)
+
+    target = Racing()
+    handler = BackgroundHandler(target)
+    handler._queue = Held(handler._queue)
+    logger = _logger(handler)
+    logger.info("starts the writer")
+    handler.flush()
+    closing.set()
+    handler.close()
+    racing[0].join()
+
+    assert _returns(handler.flush), "flush() hung on a record queued after close"
+    assert handler._pending == 0
+
+
+def test_close_while_threads_log_leaves_nothing_pending():
+    before = set(threading.enumerate())
+    for _ in range(20):
+        target = Recording()
+        handler = BackgroundHandler(target)
+        logger = _logger(handler)
+        go = threading.Event()
+
+        def log_lines():
+            go.wait()
+            for n in range(200):
+                logger.info("line %d", n)
+
+        threads = [threading.Thread(target=log_lines) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        go.set()
+        time.sleep(0.001)
+        handler.close()
+        for thread in threads:
+            thread.join()
+
+        assert _returns(handler.flush), "flush() hung after close"
+        assert handler._pending == 0
+        assert not any(
+            t.name == "hackagent-log-writer"
+            for t in set(threading.enumerate()) - before
+        )
+
+
+def test_a_record_logged_after_close_is_dropped():
+    """The target is closed: a record logged afterwards neither reaches it
+    (a closed stream raises, a closed file would be opened again) nor starts
+    another writer."""
+
+    class Closed(Recording):
+        def emit(self, record):
+            if self.closed:
+                raise ValueError("I/O operation on closed file.")
+            super().emit(record)
+
+        def close(self):
+            self.closed = True
+            super().close()
+
+    target = Closed()
+    target.closed = False
+    handler = BackgroundHandler(target)
+    logger = _logger(handler)
+    logger.info("before")
+    handler.close()
+    errors = []
+    handler.handleError = errors.append
+    target.handleError = errors.append
+    logger.info("after")
+
+    assert _returns(handler.flush)
+    assert target.lines == ["before"]
+    assert errors == []
+    assert handler._writer is None

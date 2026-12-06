@@ -190,7 +190,8 @@ class BackgroundHandler(logging.Handler):
     logged (:func:`capture`'s scope needs the logging thread's context);
     ``target`` only formats and writes. :meth:`flush` returns once every
     record queued so far is written; :meth:`close` writes them all, then
-    closes ``target``.
+    closes ``target``. A record logged after :meth:`close` is dropped: the
+    target is closed.
     """
 
     def __init__(self, target: logging.Handler) -> None:
@@ -200,6 +201,7 @@ class BackgroundHandler(logging.Handler):
         self._idle = threading.Condition()
         self._pending = 0
         self._writer: Optional[threading.Thread] = None
+        self._closed = False
 
     def setFormatter(self, fmt: Optional[logging.Formatter]) -> None:  # noqa: N802
         """Set ``target``'s formatter: it is the one that formats."""
@@ -217,14 +219,18 @@ class BackgroundHandler(logging.Handler):
         except Exception:
             self.handleError(record)
             return
+        # Counted and queued under the lock close() stops the writer under,
+        # so no record lands behind the stop with nobody left to write it.
         with self._idle:
+            if self._closed:
+                return
             self._pending += 1
             if self._writer is None:
                 self._writer = threading.Thread(
                     target=self._write, name="hackagent-log-writer", daemon=True
                 )
                 self._writer.start()
-        self._queue.put(frozen)
+            self._queue.put(frozen)
 
     def _write(self) -> None:
         while True:
@@ -255,9 +261,11 @@ class BackgroundHandler(logging.Handler):
         """Write what is queued, stop the writer, and close ``target``."""
         self.flush()
         with self._idle:
+            self._closed = True
             writer, self._writer = self._writer, None
+            if writer is not None:
+                self._queue.put(_STOP)
         if writer is not None:
-            self._queue.put(_STOP)
             writer.join()
         self.target.close()
         super().close()

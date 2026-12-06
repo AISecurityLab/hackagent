@@ -107,7 +107,8 @@ def prepare_and_search(p, goals=(GOAL,), target=None, judge=None):
         findings = await attack.run(GOAL, target, judge)
         return attack, findings, run_trace.nodes
 
-    return (target, *asyncio.run(go()))
+    attack, findings, nodes = asyncio.run(go())
+    return target, attack, findings, nodes
 
 
 # --- construction -------------------------------------------------------------

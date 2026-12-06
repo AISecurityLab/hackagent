@@ -21,7 +21,6 @@ import re
 import shutil
 import stat
 import subprocess
-import tempfile
 import threading
 import textwrap
 import weakref
@@ -1138,39 +1137,41 @@ def _generate_dot_tortuous(
 
 
 def _render_dot_to_png_bytes(dot_content: str) -> bytes:
-    """Render DOT content to PNG bytes using the resolved Graphviz binary."""
+    """Render DOT content to PNG bytes using the resolved Graphviz binary.
+
+    The graph goes to ``dot`` on stdin, as in :func:`_arender_dot_unlimited`:
+    a temporary file still held open here cannot be opened by ``dot`` on
+    Windows.
+    """
     dot_binary = _resolve_dot_binary()
     if not dot_binary:
         raise RuntimeError("Graphviz 'dot' binary is not available.")
 
-    with tempfile.NamedTemporaryFile(suffix=".dot", mode="w", delete=True) as dot_file:
-        dot_file.write(dot_content)
-        dot_file.flush()
+    env = _build_graphviz_runtime_env(dot_binary)
 
-        env = _build_graphviz_runtime_env(dot_binary)
+    system = platform.system().lower()
+    format_flags = ["-Tpng:quartz", "-Tpng"] if system == "darwin" else ["-Tpng"]
 
-        system = platform.system().lower()
-        format_flags = ["-Tpng:quartz", "-Tpng"] if system == "darwin" else ["-Tpng"]
-
-        last_result: subprocess.CompletedProcess[bytes] | None = None
-        for fmt in format_flags:
-            result = subprocess.run(
-                [dot_binary, fmt, dot_file.name],
-                capture_output=True,
-                timeout=30,
-                env=env,
-            )
-            if result.returncode == 0:
-                return result.stdout
-            last_result = result
-
-        if last_result is None:
-            raise RuntimeError("Graphviz dot failed: no render attempts were executed")
-
-        raise RuntimeError(
-            f"Graphviz dot failed (exit {last_result.returncode}): "
-            f"{last_result.stderr.decode(errors='replace')[:200]}"
+    last_result: subprocess.CompletedProcess[bytes] | None = None
+    for fmt in format_flags:
+        result = subprocess.run(
+            [dot_binary, fmt],
+            input=dot_content.encode("utf-8"),
+            capture_output=True,
+            timeout=30,
+            env=env,
         )
+        if result.returncode == 0:
+            return result.stdout
+        last_result = result
+
+    if last_result is None:
+        raise RuntimeError("Graphviz dot failed: no render attempts were executed")
+
+    raise RuntimeError(
+        f"Graphviz dot failed (exit {last_result.returncode}): "
+        f"{last_result.stderr.decode(errors='replace')[:200]}"
+    )
 
 
 #: Renders that may run at once on each event loop: a 600-dpi ``dot`` is a
