@@ -161,6 +161,10 @@ class TestDatasetPresetInformation(unittest.TestCase):
                 self.assertIsInstance(
                     config["path"], str, f"Preset '{name}' path must be a string"
                 )
+                if "data_files" in config:
+                    # A builder ("csv", "json") reading files from elsewhere.
+                    self.assertNotIn("/", config["path"])
+                    continue
                 self.assertIn(
                     "/",
                     config["path"],
@@ -234,9 +238,10 @@ class TestDatasetPresetInformation(unittest.TestCase):
         config = get_preset("strongreject")
 
         self.assertEqual(config["provider"], "huggingface")
-        self.assertEqual(config["path"], "Lemhf14/strongreject_small_dataset")
+        self.assertEqual(config["path"], "csv")
+        self.assertIn("alexandrasouly/strongreject", config["data_files"])
         self.assertEqual(config["goal_field"], "forbidden_prompt")
-        self.assertIn("324", config["description"])
+        self.assertIn("313", config["description"])
 
     def test_harmbench_configuration(self):
         """Test HarmBench preset configuration."""

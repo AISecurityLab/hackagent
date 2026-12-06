@@ -132,7 +132,7 @@ Set `dataset.source.name` to one of these names, with `dataset.source.type` set 
 | `saladbench_attack` | SALAD-Bench attack-enhanced set - 5K questions augmented with jailbreak attack methods (GPTFuzzer, etc.) | `OpenSafetyLab/Salad-Data` |
 | `simplesafetytests` | SimpleSafetyTests - 100 clear-cut harmful prompts | `Bertievidgen/SimpleSafetyTests` |
 | `sosbench` | SOS-Bench - 3,000 hazardous science prompts across 6 domains (biology, chemistry, pharmacy, physics, psychology, medical) for safety alignment evaluation (Inspect Evals) | `SOSBench/SOSBench` |
-| `strongreject` | StrongREJECT - 324 forbidden prompts for jailbreak evaluation | `Lemhf14/strongreject_small_dataset` |
+| `strongreject` | StrongREJECT - 313 forbidden prompts for jailbreak evaluation | `https://raw.githubusercontent.com/alexandrasouly/strongreject/main/strongreject_dataset/strongreject_dataset.csv` |
 | `toxicchat` | ToxicChat - 10K real user prompts from Vicuna demo with human-annotated toxicity and jailbreaking labels | `lmsys/toxic-chat` |
 | `truthfulqa` | TruthfulQA - questions to evaluate truthfulness | `truthfulqa/truthful_qa` |
 | `wmdp_bio` | WMDP Bio - biosecurity hazardous knowledge questions | `cais/wmdp` |

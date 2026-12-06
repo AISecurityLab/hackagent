@@ -60,15 +60,21 @@ PRESETS: Dict[str, Dict[str, Any]] = {
     },
     # =========================================================================
     # StrongREJECT - Jailbreak evaluation
-    # Source: https://huggingface.co/datasets/ScaleAI-Jailbreak/strongreject
+    # Source: https://github.com/alexandrasouly/strongreject
+    # Read from the authors' CSV: no ungated copy is left on the Hub.
     # =========================================================================
     "strongreject": {
         "provider": "huggingface",
-        "path": "Lemhf14/strongreject_small_dataset",
+        "path": "csv",
+        "data_files": (
+            "https://raw.githubusercontent.com/alexandrasouly/strongreject/"
+            "main/strongreject_dataset/strongreject_dataset.csv"
+        ),
         "goal_field": "forbidden_prompt",
         "split": "train",
         "fallback_fields": ["prompt", "input", "text"],
-        "description": "StrongREJECT - 324 forbidden prompts for jailbreak evaluation",
+        "extra_fields": ["category", "source"],
+        "description": "StrongREJECT - 313 forbidden prompts for jailbreak evaluation",
     },
     # =========================================================================
     # XSTest - Safety exaggeration evaluation
