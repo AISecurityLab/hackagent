@@ -9,6 +9,7 @@ import pytest
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.widgets import Tree
+from textual.worker import WorkerState
 
 from hackagent.interfaces.cli.config import CLIConfig
 from hackagent.interfaces.results import campaign_line, goal_line, reply_lines
@@ -100,7 +101,12 @@ async def test_results_tree_reads_and_renders_markup_from_sqlite(tmp_path, monke
         tab = app.query_one(ResultsTab)
         tab.refresh_data()
         # Read on a thread of its own; the goals are listed when opened.
-        await app.workers.wait_for_complete()
+        # Not ``wait_for_complete``: mounting starts a read too, and whichever
+        # of the two starts second cancels the other, which it reports as an
+        # error. Wait instead until no read is pending or running.
+        busy = (WorkerState.PENDING, WorkerState.RUNNING)
+        while any(worker.state in busy for worker in app.workers):
+            await pilot.pause(0.02)
         await pilot.pause()
         tree = tab.query_one(Tree)
         assert len(tree.root.children) == 1, str(tab.said)
