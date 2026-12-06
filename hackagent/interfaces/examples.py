@@ -13,6 +13,7 @@ the CLI prints them.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
@@ -86,4 +87,22 @@ def example_rows(examples: Mapping[str, Path]) -> list[tuple[Optional[str], Text
     return rows
 
 
-__all__ = ["example_rows"]
+#: Where the docs site serves the campaign JSON Schema.
+CAMPAIGN_SCHEMA_URL = "https://docs.hackagent.dev/schema/campaign.schema.json"
+
+#: An editor schema hint pointing at a relative path, as the examples have.
+_SCHEMA_HINT = re.compile(r"^(# yaml-language-server: \$schema=)(?!https?://)\S+", re.M)
+
+
+def copy_text(source: Path) -> str:
+    """An example campaign as it is copied out to be edited and run.
+
+    Copied as it is, comments included: they explain the example. Only the
+    editor's schema hint changes, from a path inside this repository to the
+    schema the docs site publishes.
+    """
+    text = source.read_text(encoding="utf-8")
+    return _SCHEMA_HINT.sub(rf"\g<1>{CAMPAIGN_SCHEMA_URL}", text, count=1)
+
+
+__all__ = ["CAMPAIGN_SCHEMA_URL", "copy_text", "example_rows"]

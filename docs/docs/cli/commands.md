@@ -16,6 +16,7 @@ Every command the `hackagent` executable offers. Run any of them with `--help` t
 | `hackagent doctor` | Check the setup for common problems. |
 | `hackagent examples` | List, copy and run the example campaigns. |
 | `hackagent init` | Set up HackAgent for the first time. |
+| `hackagent mcp` | Serve HackAgent's tools to MCP clients over stdio. |
 | `hackagent results` | Show what past runs found. |
 | `hackagent run` | Run a campaign queued from the dashboard on this machine. |
 | `hackagent web` | Open the web dashboard. |
@@ -248,6 +249,14 @@ Set up HackAgent for the first time.
 
 ```text
 hackagent init [OPTIONS]
+```
+
+## `hackagent mcp`
+
+Serve HackAgent's tools to MCP clients over stdio.
+
+```text
+hackagent mcp [OPTIONS]
 ```
 
 ## `hackagent results`
