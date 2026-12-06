@@ -115,7 +115,8 @@ def resolve_campaign(
     def limit_of(config: ModelConfig, start: int):
         """The endpoint limit ``config``'s calls share, made with ``start``
         slots (the role's configured concurrency) on first use. A launched
-        agent (CLI, ADK, web) reports no load, so its limit stays at ``start``."""
+        agent (CLI, ADK, web) reports no load, so its limit stays at ``start``,
+        or at the connection's ``max_concurrency`` when that is lower."""
         assert limits is not None
         connection = config.connection
         fixed = get_provider_config(connection.type) is None
@@ -126,11 +127,12 @@ def resolve_campaign(
             if connection.type == AgentType.OLLAMA
             else connection.endpoint
         )
+        cap = connection.max_concurrency
         return limits.pool_for(
             endpoint,
             f"{connection.provider}/{config.name}",
             start,
-            start if fixed else connection.max_concurrency,
+            min(start, cap or start) if fixed else cap,
         )
 
     def builder(start: int) -> Callable[..., Model]:
@@ -190,7 +192,9 @@ def resolve_campaign(
             for attack in spec.attacks
         ),
         classifier=(
-            judge_build(spec.dataset.classifier, retries=retries.judges)
+            # Limited with the judges, retried as an attack's helpers are, as
+            # before endpoint limits.
+            judge_build(spec.dataset.classifier, retries=retries.roles)
             if spec.dataset.classifier is not None
             else None
         ),

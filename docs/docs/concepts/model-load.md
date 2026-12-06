@@ -23,9 +23,12 @@ of its own, and the pool's size follows its server:
   sets where the target's (`target`), the judges' (`judge`) and the helper
   models' (`attack`) limits start.
 - **It grows while the server has room** and stops growing once requests
-  start to wait there.
+  start to wait there. Judged from replies alone, it grows only while calls
+  come back: a server that queues calls without refusing them is not sent
+  more until it answers.
 - **It comes down when the server queues or is overloaded**: an answer of
-  429 or 503 cuts it at once.
+  429 or 503, a timeout, a server error or a dropped connection cuts it at
+  once.
 - **It is shared.** Every attack and role that calls the same endpoint draws
   from the same pool, so two attacks on one server do not each assume they
   have it to themselves.
@@ -38,13 +41,21 @@ its connection:
 | Server | What the limit follows |
 |---|---|
 | vLLM, SGLang, TGI, llama.cpp | The server's own metrics: requests running and waiting |
-| Anything else (OpenAI, a gateway, an agent endpoint) | Its replies: 429 and 503 answers, rate-limit headers, and how slow tokens arrive |
+| Anything else (OpenAI, a gateway, Ollama, an agent endpoint) | Its replies: whether calls come back, 429 and 503 answers, timeouts and server errors, rate-limit headers, and how slow tokens arrive |
 
 At the end of a campaign, the log says how each endpoint's limit moved:
 
 ```text
-limits · http://127.0.0.1:8000/v1 · vllm metrics · limit 16 → 224 (peak 512) · 0 overload cuts
+limits · http://127.0.0.1:8000 · vllm metrics · limit 16 → 224 (peak 512) · 0 overload cuts
 ```
+
+An endpoint is named by its server: `http://127.0.0.1:8000/v1` and
+`http://127.0.0.1:8000` are one pool.
+
+Guardrail checks are calls to their classifier's endpoint like any other,
+and wait for its pool. Time spent waiting for a slot is left out of a
+goal's active time and of the target's recorded latency, so neither grows
+with how many goals share an endpoint.
 
 ## An attack's setup goes first
 
@@ -59,7 +70,9 @@ its own queue by it, and one in its default mode ignores it.
 
 - **Cap one endpoint** with its connection's
   [`max_concurrency`](../cli/campaign-files/target.md#connectionspec): the limit never grows
-  past it. Use it for a provider with a quota, or a server you share.
+  past it. Use it for a provider with a quota, or a server you share. An
+  agent endpoint (ADK, a web or CLI agent) reports no load: its limit stays
+  at the role's number, or at its `max_concurrency` when that is lower.
 - **Fix every limit** with `execution.concurrency.adaptive: false`. The
   numbers in `execution.concurrency` are then hard limits, as they were
   before limits adapted: at most `attack` goals at once, and at most `target`

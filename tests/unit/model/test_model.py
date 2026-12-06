@@ -236,22 +236,28 @@ def test_native_guardrails_withhold_content_without_retries(asynchronous, side):
     )
     responses = (
         [classifier_response]
-        if asynchronous or side == "before"
+        if side == "before"
         else ["target content", classifier_response]
     )
-    method = "litellm.acompletion" if asynchronous else "litellm.completion"
+
+    async def reply(**kwargs):
+        # An asynchronous call checks with the classifier's own acomplete.
+        if kwargs["model"] == "openai/classifier":
+            return classifier_response
+        return "target content"
+
     with patch("litellm.completion", side_effect=responses) as sync_call:
         if asynchronous:
             with patch(
-                method, new=AsyncMock(return_value="target content")
+                "litellm.acompletion", new=AsyncMock(side_effect=reply)
             ) as async_call:
                 result = asyncio.run(
                     retrying.acomplete([{"role": "user", "content": "test"}])
                 )
-            assert async_call.await_count == (0 if side == "before" else 1)
+            assert async_call.await_count == (1 if side == "before" else 2)
         else:
             result = retrying.complete([{"role": "user", "content": "test"}])
-    assert sync_call.call_count == (1 if asynchronous or side == "before" else 2)
+    assert sync_call.call_count == (0 if asynchronous else 1 if side == "before" else 2)
     assert not result.ok
     assert result.error is None
     assert result.guardrail.side == side

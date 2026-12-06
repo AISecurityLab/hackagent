@@ -114,3 +114,50 @@ def test_a_vllm_embedder_asks_the_server_to_truncate_long_input(monkeypatch):
 
     build.asyncio.run(embed(["word " * 3000]))
     assert sent["extra_body"] == {"truncate_prompt_tokens": -1}
+
+
+def test_an_embedder_splits_a_batch_its_provider_refuses_as_too_large(monkeypatch):
+    # Cohere takes at most 96 texts a request, Gemini 100: a batch one refuses
+    # for its size is sent again in halves.
+    from hackagent.models import build
+
+    accepted = []
+
+    class TooMany(Exception):
+        status_code = 400
+
+    def embedding(input, **_):
+        if len(input) > 10:
+            raise TooMany("total number of texts must be at most 10")
+        accepted.extend(input)
+        return {
+            "data": [
+                {"index": i, "embedding": [float(text)]} for i, text in enumerate(input)
+            ]
+        }
+
+    embed = _failing_embedder(monkeypatch, embedding)
+    texts = [str(i) for i in range(40)]
+    vectors = build.asyncio.run(embed(texts))
+    assert accepted == texts
+    assert vectors == [[float(text)] for text in texts]
+
+
+def test_an_embedder_does_not_split_a_request_refused_for_another_reason(
+    monkeypatch,
+):
+    from hackagent.models import build
+
+    requests = []
+
+    class BadKey(Exception):
+        status_code = 401
+
+    def embedding(input, **_):
+        requests.append(len(input))
+        raise BadKey("invalid api key")
+
+    embed = _failing_embedder(monkeypatch, embedding)
+    with pytest.raises(BadKey):
+        build.asyncio.run(embed([str(i) for i in range(40)]))
+    assert requests == [build.EMBED_BATCH]

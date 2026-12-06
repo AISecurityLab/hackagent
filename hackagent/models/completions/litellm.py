@@ -190,7 +190,15 @@ class LiteLLMModel(Model):
         try:
             response = litellm.completion(**kwargs)
         except Exception as exc:
-            return ModelResponse.failed(exc)
+            if not self._priority_rejected(kwargs, exc):
+                return ModelResponse.failed(exc)
+            # Sent again without it; the endpoint is not asked again.
+            try:
+                response = litellm.completion(
+                    **self._litellm_kwargs(messages, overrides)
+                )
+            except Exception as again:
+                return ModelResponse.failed(again)
         return ModelResponse.from_value(response)
 
     async def acomplete(

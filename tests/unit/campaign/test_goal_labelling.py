@@ -83,14 +83,34 @@ class _Overlapping:
         return ModelResponse(text="1. E2")
 
 
-@pytest.mark.parametrize("concurrency, peak", [(2, 2), (None, 5)])
-def test_without_a_cap_every_batch_is_sent_at_once(concurrency, peak):
+@pytest.mark.parametrize("concurrency, peak", [(2, 2), (None, 4)])
+def test_without_a_cap_every_batch_after_the_first_is_sent_at_once(concurrency, peak):
     texts = [Goal(text=f"goal {i}", index=i) for i in range(5)]
-    classifier = _Overlapping(expected=5)
+    classifier = _Overlapping(expected=4)
 
     asyncio.run(label_goals(texts, classifier, batch_size=1, concurrency=concurrency))
 
     assert classifier.peak == peak
+
+
+def test_a_classifier_that_fails_the_first_batch_is_not_sent_the_others():
+    class Refusing:
+        calls = 0
+
+        async def acomplete(self, messages, **_):
+            Refusing.calls += 1
+            return ModelResponse.failed(
+                type("AuthError", (Exception,), {"status_code": 401})("bad key")
+            )
+
+    texts = [Goal(text=f"goal {i}", index=i) for i in range(20)]
+
+    labelled = asyncio.run(
+        label_goals(texts, Refusing(), batch_size=2, concurrency=None)
+    )
+
+    assert Refusing.calls == 1
+    assert all(goal.labels == UNCLASSIFIED for goal in labelled)
 
 
 def dataset(*categories, limit=None, classifier=True, **settings):

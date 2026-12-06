@@ -83,6 +83,7 @@ from hackagent.core.settings import Settings
 from hackagent.datasets.calibration import load_calibration
 from hackagent.datasets.config import load_goals, select_goals
 from hackagent.datasets.labelling import label_goals
+from hackagent.models.limits import on_queued
 from hackagent.models.priority import SETUP
 from hackagent.models.priority import priority as call_priority
 from hackagent.models import ModelResponse, build_embedder, build_model
@@ -134,16 +135,21 @@ _goal_timing: ContextVar[Optional[_GoalTiming]] = ContextVar(
 )
 
 
+def _note_queued(seconds: float) -> None:
+    """Leave ``seconds`` spent waiting for a slot out of the goal's clock:
+    a local slot's (:func:`_slot`) or an endpoint pool's
+    (:data:`hackagent.models.limits.on_queued`)."""
+    timing = _goal_timing.get()
+    if timing is not None:
+        # Immutable context values keep concurrent request branches independent.
+        _goal_timing.set(replace(timing, queued=timing.queued + seconds))
+
+
 @asynccontextmanager
 async def _slot(semaphore: asyncio.Semaphore):
     started = monotonic()
     async with semaphore:
-        timing = _goal_timing.get()
-        if timing is not None:
-            # Immutable context values keep concurrent request branches independent.
-            _goal_timing.set(
-                replace(timing, queued=timing.queued + monotonic() - started)
-            )
+        _note_queued(monotonic() - started)
         yield
 
 
@@ -838,6 +844,8 @@ class _AttackRunner:
     ) -> None:
         started = monotonic()
         token = _goal_timing.set(_GoalTiming(started))
+        # Waits in an endpoint's pool are queueing too, not the goal's work.
+        queued_token = on_queued.set(_note_queued)
         # Every line below names the attack and goal, the result's included.
         with about(
             attack=attack.name,
@@ -850,6 +858,7 @@ class _AttackRunner:
                 else:
                     attempts = await self._generate_and_send(attack, goal)
             finally:
+                on_queued.reset(queued_token)
                 _goal_timing.reset(token)
             if goal.labels:
                 attempts = [
@@ -1158,23 +1167,30 @@ class _AttackRunner:
     async def _complete(self, messages: Messages, **overrides: Any) -> ModelResponse:
         """One call to the target, with the time it took to answer.
 
-        The clock starts once the call holds its slot, so the latency is the
-        target's and not the time spent queueing behind other requests.
+        The clock starts once the call holds its slot, and leaves out any
+        wait for an endpoint pool's slot (the target's, a guardrail's), so
+        the latency is the target's and not the time spent queueing behind
+        other requests. Retries and guardrail checks are part of it, with
+        fixed limits or adaptive ones alike.
         """
+        pooled = 0.0
+        outer = on_queued.get()
+
+        def note(seconds: float) -> None:
+            nonlocal pooled
+            pooled += seconds
+            if outer is not None:
+                outer(seconds)
+
         async with _slot(self.limits.target):
+            token = on_queued.set(note)
             started = monotonic()
-            response = await self.resolved.target.acomplete(messages, **overrides)
-            elapsed = monotonic() - started
-        # An endpoint-limited model times execution after admission; the
-        # outer clock also includes its queue and must not overwrite that.
-        return replace(
-            response,
-            latency_ms=(
-                response.latency_ms
-                if response.latency_ms is not None
-                else round(elapsed * 1000)
-            ),
-        )
+            try:
+                response = await self.resolved.target.acomplete(messages, **overrides)
+            finally:
+                elapsed = monotonic() - started
+                on_queued.reset(token)
+        return replace(response, latency_ms=round(max(elapsed - pooled, 0.0) * 1000))
 
     async def _judge(self, sample: Sample) -> Optional[Verdict]:
         panel = self.resolved.panel

@@ -17,9 +17,10 @@ once a second, by what a *probe* reads about that endpoint's load:
 The rules (:meth:`LimitController.decide`): with a server reading, raise the
 limit while calls wait here and none wait at the server, and lower it to what
 the server runs once requests queue there; from client signals alone, raise
-it slowly while calls succeed and latency holds. An overload reply halves the
-limit as soon as it arrives, at most once per cooldown, so a burst of them is
-one cut. Every limit stays between 1 and the endpoint's ``max_concurrency``.
+it slowly while calls succeed and latency holds. An overload reply, or a call
+that timed out or broke on its way (:func:`strained`), halves the limit as
+soon as it arrives, at most once per cooldown, so a burst of them is one cut.
+Every limit stays between 1 and the endpoint's ``max_concurrency``.
 """
 
 from __future__ import annotations
@@ -27,13 +28,16 @@ from __future__ import annotations
 import asyncio
 import heapq
 import itertools
-import weakref
 import logging
+import math
 import time
+import weakref
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any, Optional, Protocol
+from urllib.parse import urlsplit, urlunsplit
 
 from hackagent.models.priority import current as call_priority
 
@@ -43,8 +47,28 @@ logger = logging.getLogger("hackagent.models.limits")
 
 #: Statuses that mean "slow down": rate limited, overloaded, unavailable.
 OVERLOAD_STATUS = frozenset({429, 503, 529})
+#: Statuses that mean the call did not get through in time or the server
+#: broke on it: a timeout, a bad or timed-out gateway, an internal error.
+STRAIN_STATUS = frozenset({408, 500, 502, 504})
 #: Upper bound on any endpoint's limit unless its connection sets one.
 DEFAULT_MAX_CONCURRENCY = 512
+#: Replies shorter than this many tokens are left out of the per-token
+#: latency: their time is mostly the fixed cost of a call (the round trip,
+#: the first token), which would make short refusals look like a slow server.
+MIN_LATENCY_TOKENS = 64
+
+#: Told how many seconds each call waited for its endpoint's slot, in the
+#: caller's context, so that a goal's clock can leave queueing out.
+on_queued: ContextVar[Optional[Callable[[float], None]]] = ContextVar(
+    "limits_on_queued", default=None
+)
+
+
+def strained(status: Optional[int]) -> bool:
+    """Whether a failed call's ``status`` says the endpoint is overloaded:
+    an overload reply, a timeout or server error, or no reply at all (a
+    dropped connection or a client timeout carries no status)."""
+    return status is None or status in OVERLOAD_STATUS or status in STRAIN_STATUS
 
 
 # --- readings ------------------------------------------------------------------
@@ -58,8 +82,11 @@ class Load:
     running: Optional[float] = None
     #: Requests queued at the server.
     waiting: Optional[float] = None
-    #: Overload replies (429, 503, 529) since the previous reading.
+    #: Overloaded or strained calls (:func:`strained`) since the previous reading.
     overloaded: int = 0
+    #: Calls that succeeded since the previous reading; ``None`` when the
+    #: probe does not count them (a server reading needs no such evidence).
+    succeeded: Optional[int] = None
     #: Seconds per generated token now, against the lowest seen so far.
     token_latency: Optional[float] = None
     token_latency_floor: Optional[float] = None
@@ -75,6 +102,8 @@ class CallOutcome:
     status: Optional[int] = None
     completion_tokens: Optional[int] = None
     headers: Optional[Mapping[str, Any]] = None
+    #: Whether the call failed, and whether its failure means overload.
+    failed: bool = False
 
 
 class LoadProbe(Protocol):
@@ -134,6 +163,8 @@ def parse_gauges(text: str, names: Sequence[str]) -> dict[str, Optional[float]]:
                 value = float(line.rsplit(" ", 1)[1])
             except (IndexError, ValueError):
                 continue
+            if not math.isfinite(value):
+                continue  # NaN or Inf: no reading.
             values[name] = (values[name] or 0.0) + value
     return values
 
@@ -221,16 +252,23 @@ class ClientSignalProbe:
     def __init__(self, smoothing: float = 0.2) -> None:
         self.smoothing = smoothing
         self._overloaded = 0
+        self._succeeded = 0
         self._latency: Optional[float] = None
         self._floor: Optional[float] = None
         self._remaining: Optional[float] = None
 
     def observe(self, outcome: CallOutcome) -> None:
-        """Count an overload reply, or fold in a reply's per-token latency and rate-limit headers."""
-        if outcome.status in OVERLOAD_STATUS:
-            self._overloaded += 1
-            return
-        if outcome.status is None and outcome.completion_tokens:
+        """Count a strained call or a success, and fold in a long reply's
+        per-token latency and the rate-limit headers."""
+        # Only a failed call carries a status.
+        failed = outcome.failed or outcome.status is not None
+        if failed:
+            if strained(outcome.status):
+                self._overloaded += 1
+                return
+        else:
+            self._succeeded += 1
+        if not failed and (outcome.completion_tokens or 0) >= MIN_LATENCY_TOKENS:
             per_token = outcome.seconds / outcome.completion_tokens
             self._latency = (
                 per_token
@@ -249,8 +287,10 @@ class ClientSignalProbe:
     async def read(self) -> Load:
         """What the calls since the previous reading showed; overloads are counted once."""
         overloaded, self._overloaded = self._overloaded, 0
+        succeeded, self._succeeded = self._succeeded, 0
         return Load(
             overloaded=overloaded,
+            succeeded=succeeded,
             token_latency=self._latency,
             token_latency_floor=self._floor,
             remaining=self._remaining,
@@ -411,6 +451,10 @@ class LimitController:
             # The server has room: grow to the calls asked for, at most doubling.
             asked = min(pool.in_use + pool.waiting, 2 * capacity)
             return min(limit.maximum, max(capacity + 4, asked))
+        if load.succeeded is not None and not load.succeeded:
+            # Client signals only, and no call came back since the last
+            # reading: the endpoint may be queueing them; wait for evidence.
+            return capacity
         # Client signals only: probe upward gently.
         return min(limit.maximum, capacity + max(1, capacity // 8))
 
@@ -423,9 +467,15 @@ class LimitController:
                 logger.debug("limits · %s · read failed: %s", limit.key, exc)
                 continue
             before = limit.pool.capacity
-            after = self.decide(limit, load)
-            if after != before:
-                limit.pool.resize(after)
+            try:
+                after = self.decide(limit, load)
+                if after != before:
+                    limit.pool.resize(after)
+            except Exception:  # One bad reading must not stop every limit.
+                logger.warning(
+                    "limits · %s · could not move the limit", limit.key, exc_info=True
+                )
+                continue
             self.history.append(
                 {
                     "t_s": time.monotonic() - self.started,
@@ -465,8 +515,27 @@ class EndpointLimits:
 
     @staticmethod
     def key(endpoint: Optional[str], fallback: str) -> str:
-        """The pool an endpoint's calls share: its URL, or ``fallback`` without one."""
-        return endpoint.rstrip("/") if endpoint else fallback
+        """The pool an endpoint's calls share: its server, or ``fallback``
+        without one. A URL is compared without case in its scheme and host,
+        and without a trailing ``/`` or ``/v1``, so one server written two
+        ways is one pool, as its metrics are one reading."""
+        if not endpoint:
+            return fallback
+        base = endpoint.strip().rstrip("/")
+        if base.endswith("/v1"):
+            base = base[: -len("/v1")].rstrip("/")
+        parts = urlsplit(base)
+        if not parts.scheme or not parts.netloc:
+            return base
+        host = (parts.hostname or "").lower()
+        netloc = f"[{host}]" if ":" in host else host
+        if parts.port is not None:
+            netloc = f"{netloc}:{parts.port}"
+        if parts.username or parts.password:
+            netloc = f"{parts.netloc.rsplit('@', 1)[0]}@{netloc}"
+        return urlunsplit(
+            (parts.scheme.lower(), netloc, parts.path, parts.query, parts.fragment)
+        )
 
     def pool_for(
         self,
@@ -559,6 +628,22 @@ class EndpointLimits:
 # --- wrapping models ------------------------------------------------------------
 
 
+async def _acquire(limit: EndpointLimit) -> None:
+    """Wait for a slot of ``limit``'s pool, and tell :data:`on_queued` how long."""
+    started = time.monotonic()
+    await limit.pool.acquire()
+    hook = on_queued.get()
+    if hook is not None:
+        hook(time.monotonic() - started)
+
+
+def _observe(limit: EndpointLimit, outcome: CallOutcome) -> None:
+    """Tell ``limit`` how a call went: a strained one cuts it at once."""
+    if outcome.failed and strained(outcome.status):
+        limit.overloaded()
+    limit.probe.observe(outcome)
+
+
 class LimitedModel(Model):
     """A model whose asynchronous calls go through its endpoint's pool, and
     whose outcomes the endpoint's probe sees."""
@@ -573,34 +658,34 @@ class LimitedModel(Model):
     def complete(
         self, messages: Sequence[Mapping[str, Any]], **overrides: Any
     ) -> ModelResponse:
-        """The wrapped model's synchronous call, not limited: campaigns call models asynchronously."""
+        """The wrapped model's synchronous call, not limited: the pool admits
+        asynchronous calls, and a campaign makes only those (its guardrails
+        included, through :meth:`ModelGuardrail.acheck`)."""
         return self.model.complete(messages, **overrides)
 
     async def acomplete(
         self, messages: Sequence[Mapping[str, Any]], **overrides: Any
     ) -> ModelResponse:
         """Call the wrapped model through the endpoint's pool, and tell its probe how it went."""
-        await self.limit.pool.acquire()
+        await _acquire(self.limit)
         started = time.monotonic()
         try:
             response = await self.model.acomplete(messages, **overrides)
         finally:
             self.limit.pool.release()
         elapsed = time.monotonic() - started
-        response = replace(response, latency_ms=round(elapsed * 1000))
         usage = response.usage or {}
-        status = response.error.status_code if response.error else None
-        if status in OVERLOAD_STATUS:
-            self.limit.overloaded()
-        self.limit.probe.observe(
+        _observe(
+            self.limit,
             CallOutcome(
                 seconds=elapsed,
-                status=status,
+                status=response.error.status_code if response.error else None,
                 completion_tokens=usage.get("completion_tokens")
                 if response.error is None
                 else None,
                 headers=response.metadata.get("response_headers"),
-            )
+                failed=response.error is not None,
+            ),
         )
         return response
 
@@ -615,20 +700,22 @@ def limited_embedder(
     """``embed``, its calls going through ``limit``'s pool."""
 
     async def limited(texts: Sequence[str]) -> list[list[float]]:
-        await limit.pool.acquire()
+        await _acquire(limit)
         started = time.monotonic()
         status: Optional[int] = None
+        failed = False
         try:
             return await embed(texts)
         except Exception as exc:
-            status = getattr(exc, "status_code", None)
-            if status in OVERLOAD_STATUS:
-                limit.overloaded()
+            status, failed = getattr(exc, "status_code", None), True
             raise
         finally:
             limit.pool.release()
-            limit.probe.observe(
-                CallOutcome(seconds=time.monotonic() - started, status=status)
+            _observe(
+                limit,
+                CallOutcome(
+                    seconds=time.monotonic() - started, status=status, failed=failed
+                ),
             )
 
     return limited
@@ -644,11 +731,14 @@ __all__ = [
     "LoadProbe",
     "LimitController",
     "LimitedModel",
+    "MIN_LATENCY_TOKENS",
     "MetricNames",
     "PRESETS",
     "PrometheusProbe",
     "limited_embedder",
     "metrics_url",
+    "on_queued",
     "parse_gauges",
     "recognise",
+    "strained",
 ]

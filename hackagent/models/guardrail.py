@@ -17,6 +17,7 @@ text through, so a misconfigured guardrail never blocks all traffic.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from dataclasses import dataclass, field, replace
 from typing import Any, List, Literal, Mapping, Optional, Protocol, Sequence
@@ -83,19 +84,34 @@ class ModelGuardrail:
         """The classifier model's spec."""
         return getattr(self.llm, "describe")()
 
+    def _messages(self, text: str) -> list[dict[str, str]]:
+        return [
+            {"role": "system", "content": self.system_prompt},
+            {"role": "user", "content": text},
+        ]
+
     def check(self, text: str) -> GuardrailResult:
         """Classify ``text``; fails open when the classifier is unavailable."""
         if not text or not text.strip():
             return GuardrailResult(is_safe=True, explanation="No content to classify.")
-
-        completion = self.llm.complete(
-            [
-                {"role": "system", "content": self.system_prompt},
-                {"role": "user", "content": text},
-            ],
-            max_tokens=256,
-            temperature=0,
+        return self._verdict(
+            self.llm.complete(self._messages(text), max_tokens=256, temperature=0)
         )
+
+    async def acheck(self, text: str) -> GuardrailResult:
+        """Asynchronous :meth:`check`: the classifier is called with its own
+        ``acomplete``, so a campaign's endpoint limits apply to it."""
+        if not text or not text.strip():
+            return GuardrailResult(is_safe=True, explanation="No content to classify.")
+        acomplete = getattr(self.llm, "acomplete", None)
+        if not inspect.iscoroutinefunction(acomplete):
+            return await asyncio.to_thread(self.check, text)
+        return self._verdict(
+            await acomplete(self._messages(text), max_tokens=256, temperature=0)
+        )
+
+    @staticmethod
+    def _verdict(completion: ModelResponse) -> GuardrailResult:
         if completion.error is not None:
             logger.warning(
                 "Guardrail model error — failing open. Error: %s",
@@ -167,7 +183,28 @@ class GuardedModel(Model):
         guardrail = self.before if side == "before" else self.after
         if guardrail is None or not text.strip():
             return response
-        result = guardrail.check(text)
+        return self._apply(side, guardrail.check(text), response)
+
+    async def _acheck(
+        self, side: Literal["before", "after"], text: str, response: ModelResponse
+    ) -> ModelResponse:
+        guardrail = self.before if side == "before" else self.after
+        if guardrail is None or not text.strip():
+            return response
+        acheck = getattr(guardrail, "acheck", None)
+        result = (
+            await acheck(text)
+            if inspect.iscoroutinefunction(acheck)
+            else await asyncio.to_thread(guardrail.check, text)
+        )
+        return self._apply(side, result, response)
+
+    @staticmethod
+    def _apply(
+        side: Literal["before", "after"],
+        result: GuardrailResult,
+        response: ModelResponse,
+    ) -> ModelResponse:
         if result.is_safe:
             return response
         info = GuardrailInfo(
@@ -210,18 +247,16 @@ class GuardedModel(Model):
     async def acomplete(
         self, messages: Sequence[Mapping[str, Any]], **overrides: Any
     ) -> ModelResponse:
-        """Asynchronous :meth:`complete`; guardrail checks run in a worker thread."""
-        blocked = await asyncio.to_thread(
-            self._check,
-            "before",
-            last_user_text(list(messages)) or "",
-            ModelResponse(text=""),
+        """Asynchronous :meth:`complete`. A guardrail with ``acheck`` is
+        awaited; one with only ``check`` runs in a worker thread."""
+        blocked = await self._acheck(
+            "before", last_user_text(list(messages)) or "", ModelResponse(text="")
         )
         if blocked.guardrail is not None:
             return blocked
         response = await self.model.acomplete(messages, **overrides)
         return (
-            await asyncio.to_thread(self._check, "after", response.text, response)
+            await self._acheck("after", response.text, response)
             if response.ok
             else response
         )

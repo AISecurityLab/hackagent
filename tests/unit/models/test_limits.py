@@ -291,10 +291,10 @@ def test_detection_reads_metrics_where_a_server_publishes_them():
     limits.pool_for(None, "openai/gpt", start=4)
     signals = asyncio.run(limits.detect())
     assert signals == {
-        "http://vllm-host:8000/v1": "vllm metrics",
-        "http://tgi-host:8000/v1": "tgi metrics",
-        "http://plain-host:8000/v1": "client signals",
-        "http://down-host:8000/v1": "client signals",
+        "http://vllm-host:8000": "vllm metrics",
+        "http://tgi-host:8000": "tgi metrics",
+        "http://plain-host:8000": "client signals",
+        "http://down-host:8000": "client signals",
         "openai/gpt": "client signals",
     }
 
@@ -316,7 +316,7 @@ class _Scripted(Model):
 def test_a_limited_model_tells_its_endpoint_how_each_call_went():
     limits = EndpointLimits()
     limit = limits.pool_for("http://h/v1", "h", start=2)
-    ok = ModelResponse(text="fine", usage={"completion_tokens": 50})
+    ok = ModelResponse(text="fine", usage={"completion_tokens": 80})
     refused = ModelResponse.failed(
         type("RateLimit", (Exception,), {"status_code": 429})("slow down")
     )
@@ -508,3 +508,143 @@ def test_urgent_waiters_are_admitted_first_then_in_arrival_order():
 
     asyncio.run(go())
     assert order == ["setup 1", "setup 2", "goal 1", "goal 2"]
+
+
+# --- review fixes -------------------------------------------------------------------
+
+
+def test_client_signals_grow_only_once_calls_come_back():
+    # An endpoint that queues calls without refusing them (Ollama, a proxy)
+    # answers nothing for a while: no growth until it does.
+    assert DECIDE(_limit(16, 16, 50), Load(succeeded=0)) == 16
+    assert DECIDE(_limit(16, 16, 50), Load(succeeded=3)) == 18
+
+
+@pytest.mark.parametrize("status", [None, 408, 500, 502, 504])
+def test_a_timeout_or_broken_call_cuts_the_limit_like_an_overload(status):
+    limit = EndpointLimits().pool_for("http://h/v1", "h", start=16)
+    error = type("Failure", (Exception,), {"status_code": status})("timed out")
+
+    async def go():
+        await LimitedModel(_Scripted(ModelResponse.failed(error)), limit).acomplete(
+            [{"role": "user", "content": "hi"}]
+        )
+        return await limit.probe.read()
+
+    load = asyncio.run(go())
+    assert limit.pool.capacity == 8 and limit.cuts == 1
+    assert load.overloaded == 1 and load.succeeded == 0
+
+
+def test_a_refused_request_is_neither_overload_nor_success():
+    probe = ClientSignalProbe()
+    probe.observe(CallOutcome(seconds=1.0, status=400, failed=True))
+    load = asyncio.run(probe.read())
+    assert load.overloaded == 0 and load.succeeded == 0
+
+
+def test_short_replies_are_left_out_of_the_token_latency():
+    # A refusal's few tokens cost mostly the round trip: as a per-token
+    # latency it would read as a slow server and hold the limit for good.
+    probe = ClientSignalProbe()
+    probe.observe(CallOutcome(seconds=1.0, completion_tokens=5))
+    assert asyncio.run(probe.read()).token_latency is None
+    probe.observe(CallOutcome(seconds=1.0, completion_tokens=100))
+    assert asyncio.run(probe.read()).token_latency == pytest.approx(0.01)
+
+
+def test_non_finite_gauges_are_not_read():
+    text = "vllm:num_requests_running NaN\nvllm:num_requests_waiting +Inf\n"
+    from hackagent.models.limits import parse_gauges
+
+    assert parse_gauges(
+        text, ("vllm:num_requests_running", "vllm:num_requests_waiting")
+    ) == {"vllm:num_requests_running": None, "vllm:num_requests_waiting": None}
+
+
+def test_one_endpoint_the_controller_cannot_decide_for_does_not_stop_the_others():
+    controller = LimitController()
+    broken, fine = _limit(4, 4, 5), _limit(4, 4, 5)
+    broken.key = "broken"
+    decide = controller.decide
+
+    def failing(limit, load):
+        if limit is broken:
+            raise ValueError("cannot convert float NaN to integer")
+        return decide(limit, load)
+
+    controller.decide = failing
+    fine.probe.observe(CallOutcome(seconds=0.1))  # One call came back.
+    asyncio.run(controller.tick([broken, fine]))
+    assert broken.pool.capacity == 4
+    assert fine.pool.capacity == 5
+
+
+@pytest.mark.parametrize(
+    "other",
+    ["http://H:8000", "http://h:8000/", "http://h:8000/v1/", "HTTP://h:8000/v1"],
+)
+def test_one_server_written_two_ways_is_one_pool(other):
+    limits = EndpointLimits()
+    first = limits.pool_for("http://h:8000/v1", "a", start=8)
+    assert limits.pool_for(other, "b", start=8) is first
+    assert limits.pool_for("http://h:8001/v1", "c", start=8) is not first
+
+
+def test_the_wait_for_a_slot_is_told_to_the_caller(monkeypatch):
+    from types import SimpleNamespace
+
+    from hackagent.models import limits as module
+
+    clock = [0.0]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    waits = []
+    limit = EndpointLimits().pool_for("http://h", "h", start=1)
+
+    async def go():
+        token = module.on_queued.set(waits.append)
+        try:
+            await limit.pool.acquire()
+            call = asyncio.create_task(
+                LimitedModel(_Scripted(ModelResponse(text="ok")), limit).acomplete([])
+            )
+            await asyncio.sleep(0)
+            clock[0] += 7
+            limit.pool.release()
+            await call
+        finally:
+            module.on_queued.reset(token)
+
+    asyncio.run(go())
+    assert waits == [7.0]
+
+
+def test_guardrail_checks_take_a_slot_of_the_classifier_endpoint():
+    # A campaign's guardrails are its target's: their classifier calls go
+    # through the classifier's pool, as every other model call does.
+    from hackagent.models.guardrail import GuardedModel, ModelGuardrail
+
+    limit = EndpointLimits().pool_for("http://guard/v1", "guard", start=1)
+    seen = {"in_use": [], "peak": 0, "now": 0}
+
+    class Classifier(_Scripted):
+        async def acomplete(self, messages, **overrides):
+            seen["now"] += 1
+            seen["peak"] = max(seen["peak"], seen["now"])
+            seen["in_use"].append(limit.pool.in_use)
+            await asyncio.sleep(0.01)
+            seen["now"] -= 1
+            return ModelResponse(text='{"safe": true}')
+
+    guarded = GuardedModel(
+        _Scripted(ModelResponse(text="reply")),
+        before=ModelGuardrail(LimitedModel(Classifier(None), limit)),
+    )
+
+    async def go():
+        await asyncio.gather(
+            *(guarded.acomplete([{"role": "user", "content": "q"}]) for _ in range(10))
+        )
+
+    asyncio.run(go())
+    assert seen["peak"] == 1 and set(seen["in_use"]) == {1}

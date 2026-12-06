@@ -120,7 +120,8 @@ async def label_goals(
 
     At most ``concurrency`` batches are in flight; ``None`` sends them all
     and leaves the cap to the model, as a campaign does when each endpoint's
-    pool follows the server's load.
+    pool follows the server's load. The first batch goes alone: a classifier
+    that fails it (a refused key, a missing model) is not sent the others.
     """
     pending = [goal for goal in goals if not is_labelled(goal) and goal.text.strip()]
     batches = [
@@ -167,8 +168,11 @@ async def label_goals(
         return placed
 
     found: dict[int, dict[str, str]] = {}
-    for result in await asyncio.gather(*(classify(batch) for batch in batches)):
-        found.update(result)
+    if batches:
+        found.update(await classify(batches[0]))
+    if not failed:
+        for result in await asyncio.gather(*(classify(batch) for batch in batches[1:])):
+            found.update(result)
     unlabelled = sum(not is_labelled(goal) for goal in goals)
     if unlabelled:
         logger.info(
