@@ -27,6 +27,7 @@ const sidebars: SidebarsConfig = {
         'getting-started/first-campaign',
         'getting-started/example-run',
         'getting-started/dashboard',
+        'getting-started/mcp-server',
       ],
     },
     {

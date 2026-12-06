@@ -17,6 +17,7 @@ from hackagent.interfaces.cli.commands import (
     campaign as campaign_cmd,
     datasets as datasets_cmd,
     examples,
+    mcp as mcp_cmd,
     results,
     run as run_cmd,
     web as web_cmd,
@@ -284,6 +285,7 @@ def doctor(ctx):
 cli.add_command(campaign_cmd.campaign)
 cli.add_command(datasets_cmd.datasets)
 cli.add_command(examples.examples)
+cli.add_command(mcp_cmd.mcp)
 cli.add_command(results.results)
 cli.add_command(run_cmd.run)
 cli.add_command(web_cmd.web)

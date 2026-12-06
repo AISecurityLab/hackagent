@@ -217,16 +217,18 @@ def run(
     )
     from hackagent.core.credentials import run_environment
     from hackagent.core.settings import Settings
+    from hackagent.interfaces.gateway import (
+        GatewayKeyMissing,
+        bind_untracked,
+        is_tracked,
+    )
     from hackagent.orchestrator.campaign import (
-        GATEWAY_KEY_ENV,
         EndpointOverrides,
         ServerReadiness,
-        bind_gateway,
         run_campaign,
         summary,
         wait_for_servers,
     )
-    from hackagent.orchestrator.campaign.gateway import uses_gateway
     from hackagent.orchestrator.execution import execute_spec
 
     overrides = EndpointOverrides(
@@ -244,31 +246,18 @@ def run(
     )
 
     settings = _runtime_settings() or Settings.resolve()
-    storage = spec.execution.storage
     # Remote storage names its server and key: the run is tracked there, and
     # execute_spec binds the gateway to it for execution only, so the
     # campaign is recorded with its gateway markers. A dry run never
     # touches remote storage.
-    tracked = storage.backend == "remote" and not spec.execution.dry_run
+    tracked = is_tracked(spec)
     #: What the run's ``${VARIABLE}`` references read besides the environment.
     run_env: dict[str, str] = {}
     if not tracked:
-        if storage.backend == "remote":
-            gateway_url = storage.base_url or settings.base_url
-            # Nothing is sent in a dry run; any key lets the models build.
-            gateway_key = storage.api_key or settings.api_key
-        else:
-            gateway_url, gateway_key = settings.base_url, settings.api_key
-        spec = bind_gateway(spec, gateway_url)
-        if uses_gateway(spec) and not gateway_key:
-            raise Failed(
-                "This campaign uses the HackAgent gateway, which needs an API "
-                "key: export HACKAGENT_API_KEY=<key>"
-            )
-        if gateway_key:
-            # The selected key, never one already in the environment: the
-            # gateway models were just bound to the selected server.
-            run_env[GATEWAY_KEY_ENV] = gateway_key
+        try:
+            spec, run_env = bind_untracked(spec, settings)
+        except GatewayKeyMissing as exc:
+            raise Failed(str(exc)) from exc
 
     setup_package_logging()
     suppress_noisy_libraries("httpx", "httpcore", "LiteLLM")

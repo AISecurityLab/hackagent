@@ -25,7 +25,7 @@ uv pip install hackagent
 </TabItem>
 <TabItem value="binary" label="Standalone binary">
 
-Every [GitHub Release](https://github.com/AISecurityLab/hackagent/releases) has a self-contained archive: `hackagent-<version>-linux-x86_64.tar.gz`, `-macos-arm64.tar.gz` or `-windows-x86_64.zip`. Extract it and run the `hackagent` launcher inside; keep the folder intact. The binary already includes every extra below.
+Every [GitHub Release](https://github.com/AISecurityLab/hackagent/releases) has a self-contained archive: `hackagent-<version>-linux-x86_64.tar.gz`, `-macos-arm64.tar.gz` or `-windows-x86_64.zip`. Extract it and run the `hackagent` launcher inside; keep the folder intact. The binary already includes every extra below but `mcp`.
 
 </TabItem>
 </Tabs>
@@ -49,6 +49,7 @@ The base install has the SDK, the CLI and a local results store. Add an extra wh
 | `rag` | FAISS and NumPy | h4rm3l, the RAG attack, AutoDAN-Turbo |
 | `vision` | Pillow | The MML attack |
 | `hf` | Hugging Face `datasets` | 25 of the 26 dataset presets (all but `agenthazard`) and any other Hub dataset |
+| `mcp` | The MCP SDK | `hackagent mcp`, the [MCP server](./mcp-server.md) |
 
 For example, the terminal UI needs `pip install 'hackagent[tui]'`; add several at once with `pip install 'hackagent[tui,rag,hf]'`.
 
