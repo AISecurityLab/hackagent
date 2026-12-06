@@ -648,6 +648,10 @@ class TestAgentWrites(_WebUITestCase):
 
     def test_literal_secrets_are_refused_without_being_echoed(self):
         literal = "Use a ${VARIABLE} reference to a secret instead of a literal value"
+        url = (
+            "Remove the credentials from this URL; use api_key with a ${VARIABLE} "
+            "reference instead"
+        )
         cases = [
             (self.config_with(api_key=_SECRET), {"connection.api_key": literal}),
             (self.config_with(api_key=""), {"connection.api_key": literal}),
@@ -658,6 +662,22 @@ class TestAgentWrites(_WebUITestCase):
             (
                 {**_AGENT_CONFIG, "options": {"hooks": [{"token": 1234}]}},
                 {"options.hooks.0.token": literal},
+            ),
+            (
+                {**_AGENT_CONFIG, "options": {"token": [_SECRET]}},
+                {"options.token.0": literal},
+            ),
+            (
+                {**_AGENT_CONFIG, "options": {"credentials": {"access": _SECRET}}},
+                {"options.credentials.access": literal},
+            ),
+            (
+                self.config_with(endpoint=f"https://user:{_SECRET}@api.test/v1"),
+                {"connection.endpoint": url},
+            ),
+            (
+                self.config_with(endpoint=f"https://api.test/v1?token={_SECRET}"),
+                {"connection.endpoint": url},
             ),
             (
                 self.config_with(api_key_env="OPENAI_API_KEY"),
@@ -675,10 +695,33 @@ class TestAgentWrites(_WebUITestCase):
 
     def test_redacted_and_empty_values_are_not_literal(self):
         config = {
-            **self.config_with(headers={"Authorization": "[REDACTED]", "X-Key": ""}),
-            "options": {"session": None, "use_auth": True},
+            **self.config_with(
+                headers={"Authorization": "[REDACTED]", "X-Key": ""},
+                # What the SDK records for a URL that held credentials.
+                endpoint="https://[REDACTED]@api.test/v1?token=[REDACTED]&page=2",
+            ),
+            "options": {
+                "session": None,
+                "use_auth": True,
+                "token": ["[REDACTED]"],
+                "credentials": {"api_key": "${OPENAI_API_KEY}"},
+                "callback": "https://hooks.test/done?page=2",
+                # Settings under a name that only sounds like a credential.
+                "initial_session_state": {"tier": "gold", "lang": "en"},
+                "auth": {"type": "bearer"},
+            },
         }
         self.assertEqual(self.create(config=config).status_code, 201)
+
+    def test_a_secret_under_a_settings_block_is_still_refused(self):
+        literal = "Use a ${VARIABLE} reference to a secret instead of a literal value"
+        config = {
+            **_AGENT_CONFIG,
+            "options": {"auth": {"type": "bearer", "token": _SECRET}},
+        }
+        self.assert_refused(
+            self.create(config=config), {"config": {"options.auth.token": literal}}
+        )
 
     def test_the_model_config_is_validated_without_echoing_inputs(self):
         response = self.create(config={**_AGENT_CONFIG, "flavour": _SECRET})

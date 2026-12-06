@@ -13,7 +13,9 @@ be a secret.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Iterator, Tuple
+from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import ValidationError
 
@@ -26,6 +28,14 @@ _REQUIRED = ["This field is required."]
 _LITERAL = "Use a ${VARIABLE} reference to a secret instead of a literal value"
 _KEY_ENV = "api_key_env is not supported; use api_key with a ${VARIABLE} reference"
 _REDACTED = "[REDACTED]"
+_SECRET_CONTAINER = re.compile(
+    r"(?:^|[^a-z])(?:[a-z]*key|token|secret|password|passwd|credentials?|cookie"
+    r"|authorization)(?:$|[^a-z])"
+)
+_URL_CREDENTIALS = (
+    "Remove the credentials from this URL; use api_key with a ${VARIABLE} "
+    "reference instead"
+)
 
 NAME_TAKEN = {"name": ["An agent with this name already exists."]}
 
@@ -83,13 +93,26 @@ def config_errors(config: Any) -> Any:
     return {}
 
 
-def _literal_secrets(value: Any, path: str) -> Iterator[Tuple[str, str]]:
-    """Each dotted path in ``value`` that spells out a credential, with why."""
+def _literal_secrets(
+    value: Any, path: str, secret: bool = False
+) -> Iterator[Tuple[str, str]]:
+    """Each dotted path in ``value`` that spells out a credential, with why.
+
+    ``secret`` holds under a key that only ever holds secrets, so
+    ``{"token": ["x"]}`` is caught at its leaf as ``{"token": "x"}`` is; an
+    ``api_key`` keeps its own rule wherever it sits. Only paths are reported,
+    never values.
+    """
     if isinstance(value, dict):
         items = ((str(key), child) for key, child in value.items())
     elif isinstance(value, list):
         items = ((str(index), child) for index, child in enumerate(value))
     else:
+        if secret:
+            if _is_literal(value):
+                yield path, _LITERAL
+        elif isinstance(value, str) and _url_holds_credentials(value):
+            yield path, _URL_CREDENTIALS
         return
     for key, child in items:
         dotted = f"{path}.{key}" if path else key
@@ -101,10 +124,43 @@ def _literal_secrets(value: Any, path: str) -> Iterator[Tuple[str, str]]:
                 if child is not None and not _is_reference(child):
                     yield dotted, _LITERAL
                 continue
-            if _is_credential_name(key) and _is_literal(child):
-                yield dotted, _LITERAL
-                continue
-        yield from _literal_secrets(child, dotted)
+            yield from _literal_secrets(child, dotted, secret or _holds_secrets(key))
+        else:
+            yield from _literal_secrets(child, dotted, secret)
+
+
+def _holds_secrets(key: str) -> bool:
+    """Whether everything under ``key`` is a credential.
+
+    Narrower than :func:`_is_credential_name`: a ``session`` or ``auth`` key
+    may hold settings (an ADK agent's ``initial_session_state``, an
+    ``auth`` block with its ``type``), whose own credential-named entries
+    are still checked one by one.
+    """
+    normalized = key.strip().lower()
+    return not normalized.endswith("_env") and bool(
+        _SECRET_CONTAINER.search(normalized)
+    )
+
+
+def _url_holds_credentials(text: str) -> bool:
+    """Whether a URL spells out user info or a credential-named query value.
+
+    ``[REDACTED]`` is what the SDK leaves in their place when it records a
+    target, so an agent registered by a run can be saved again unchanged.
+    """
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return False
+    if not (parts.scheme and parts.netloc):
+        return False
+    if "@" in parts.netloc and parts.netloc.rsplit("@", 1)[0] != _REDACTED:
+        return True
+    return any(
+        _is_credential_name(name) and _is_literal(item)
+        for name, item in parse_qsl(parts.query, keep_blank_values=True)
+    )
 
 
 def _is_reference(value: Any) -> bool:

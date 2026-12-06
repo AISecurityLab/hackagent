@@ -785,17 +785,23 @@ class LocalBackend:
         sid = str(agent_id)
         now = _now_str()
         with self._write(immediate=True):
-            if (
-                self._conn.execute(
-                    "SELECT 1 FROM agents WHERE id = ?", (sid,)
-                ).fetchone()
-                is None
-            ):
+            row = self._conn.execute(
+                "SELECT name FROM agents WHERE id = ?", (sid,)
+            ).fetchone()
+            if row is None:
                 raise RuntimeError(f"LocalBackend: Agent {agent_id} not found")
-            if name is not None:
+            if name is not None and name != row["name"]:
                 if self._name_taken(name, besides=sid):
                     raise AgentNameTaken(name)
                 self._conn.execute("UPDATE agents SET name=? WHERE id=?", (name, sid))
+                # Reports name their target from the agent row, so a rename
+                # changes what the agent's campaign runs return.
+                self._bump(
+                    r["id"]
+                    for r in self._conn.execute(
+                        "SELECT id FROM campaign_runs WHERE agent_id = ?", (sid,)
+                    )
+                )
             if description is not None:
                 self._conn.execute(
                     "UPDATE agents SET description=? WHERE id=?", (description, sid)

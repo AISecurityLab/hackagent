@@ -170,6 +170,22 @@ def test_delete_takes_runs_of_its_attacks_recorded_under_another_agent(store):
     assert store.report_revisions([str(parent.id)])[str(parent.id)] > revision
 
 
+def test_a_rename_refreshes_the_reports_that_name_the_agent(store):
+    agent = store.create_agent("old", "", _config("http://a/v1"))
+    other = store.create_agent("other", "", _config("http://o/v1"))
+    mine, theirs = store.start_campaign(agent.id, {}), store.start_campaign(other.id, {})
+    ids = [str(mine.id), str(theirs.id)]
+    before = store.report_revisions(ids)
+
+    store.update_agent(agent.id, description="no rename")
+    assert store.report_revisions(ids) == before
+
+    store.update_agent(agent.id, name="new")
+    after = store.report_revisions(ids)
+    assert after[str(mine.id)] > before[str(mine.id)]
+    assert after[str(theirs.id)] == before[str(theirs.id)]
+
+
 def test_an_agent_with_an_active_run_is_kept(store):
     agent = store.create_agent("busy", "", _config("http://a/v1"))
     _history(store, agent, finished=False)
