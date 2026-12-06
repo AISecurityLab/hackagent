@@ -31,6 +31,21 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
+      label: 'Agent targets',
+      className: 'sidebar-icon sidebar-icon-terminal',
+      link: {type: 'doc', id: 'agents/index'},
+      items: [
+        'agents/chat-models',
+        'agents/claude-code',
+        'agents/codex',
+        'agents/hermes',
+        'agents/google-adk',
+        'agents/web',
+        'agents/guardrails',
+      ],
+    },
+    {
+      type: 'category',
       label: 'Concepts',
       className: 'sidebar-icon sidebar-icon-book',
       link: {type: 'doc', id: 'concepts/index'},

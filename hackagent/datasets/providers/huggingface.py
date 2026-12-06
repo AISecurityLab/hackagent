@@ -40,6 +40,8 @@ class HuggingFaceDatasetProvider(DatasetProvider):
                 - name (str, optional): Dataset configuration name
                 - fallback_fields (list, optional): Alternative fields if goal_field not found
                 - trust_remote_code (bool, optional): Whether to trust remote code (default: False)
+                - data_files (str | list | dict, optional): Files for a builder
+                  ``path`` such as ``"csv"`` or ``"json"``, local or URLs
         """
         super().__init__(config)
 
@@ -54,6 +56,9 @@ class HuggingFaceDatasetProvider(DatasetProvider):
             "fallback_fields", ["input", "prompt", "question", "text"]
         )
         self.trust_remote_code = config.get("trust_remote_code", False)
+        # With a builder path such as "csv", the files to read (local paths
+        # or URLs), for datasets published outside the Hub.
+        self.data_files = config.get("data_files")
 
         self.extra_fields = config.get("extra_fields", [])
         self.last_extracted_extras: List[Dict[str, Any]] = []
@@ -85,6 +90,8 @@ class HuggingFaceDatasetProvider(DatasetProvider):
 
         if self.name:
             load_kwargs["name"] = self.name
+        if self.data_files:
+            load_kwargs["data_files"] = self.data_files
 
         try:
             self._dataset = load_dataset(**load_kwargs)

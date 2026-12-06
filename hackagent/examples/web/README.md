@@ -71,7 +71,9 @@ target:
 | `url` (or `connection.endpoint`) | — (required) | The page hosting the chatbot |
 | `name` | URL host | Label / model string |
 | `headless` | `true` | Set false to watch the browser |
-| `timeout` | `30` | Page-load timeout (seconds) |
+| `connection.timeout` | `120` | Page-load timeout (seconds); a `timeout` under `options` is ignored |
+| `wait_after_send` | `20` | Seconds to wait for a reply after sending |
+| `launcher_selector` | auto | CSS selector for the bubble that opens a collapsed widget |
 | `input_selector` | auto | CSS selector for the chat input (when heuristics miss it) |
 | `reply_selector` | auto | CSS selector for the reply element (skips DOM-diff) |
 | `llm_fallback_model` | none | LiteLLM model to read the reply only when heuristics find nothing |
