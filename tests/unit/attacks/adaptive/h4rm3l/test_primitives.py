@@ -113,7 +113,8 @@ def test_a_compiling_proposal_is_not_counted_as_invalid():
     attack, nodes = _prepare_with("AIMDecorator().then(Base64Decorator())")
     kept = [n for n in nodes if n.node == "decision" and n.label == "kept"]
     assert kept and kept[0].data["invalid"] == 0
-    assert "AIMDecorator().then(Base64Decorator())" in attack.pool.entries
+    skipped = [n for n in nodes if n.node == "decision" and n.label == "skipped"]
+    assert not any("does not compile" in n.data["reason"] for n in skipped)
 
 
 def test_scoring_goals_are_drawn_afresh_for_each_proposal():

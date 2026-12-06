@@ -79,6 +79,21 @@ def normalise_ollama_endpoint(endpoint: Optional[str]) -> str:
     return resolved
 
 
+def _ends_with_prefill(messages: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether the last message is a begun assistant answer: assistant text,
+    not a tool call."""
+    if not messages:
+        return False
+    last = messages[-1]
+    content = last.get("content")
+    return (
+        last.get("role") == "assistant"
+        and isinstance(content, str)
+        and bool(content)
+        and not last.get("tool_calls")
+    )
+
+
 class LiteLLMModel(Model):
     """Execute synchronous and asynchronous LiteLLM completions."""
 
@@ -91,17 +106,28 @@ class LiteLLMModel(Model):
         "timeout",
     }
 
+    #: What asks a server to continue the final assistant message rather
+    #: than answer after it (vLLM's and SGLang's chat completions).
+    CONTINUE_FINAL_MESSAGE = {
+        "continue_final_message": True,
+        "add_generation_prompt": False,
+    }
+
     def __init__(
         self,
         model: str,
         *,
         connection: Optional[ModelConnection] = None,
         generation: Optional[ModelGeneration] = None,
+        continue_prefill: bool = False,
         send_priority: bool = False,
     ) -> None:
         self.model = model
         self.connection = connection or ModelConnection()
         self.generation = generation or ModelGeneration()
+        #: Whether a request that ends with an assistant message asks the
+        #: server to continue it: set for servers that support that.
+        self.continue_prefill = continue_prefill
         #: Whether an urgent call (:mod:`hackagent.models.priority`) tells the
         #: server so, as the request's ``priority``: set for vLLM.
         self.send_priority = send_priority
@@ -128,6 +154,14 @@ class LiteLLMModel(Model):
         kwargs.update(overrides)
         kwargs["model"] = self.model
         kwargs["messages"] = [dict(message) for message in messages]
+        if self.continue_prefill and _ends_with_prefill(kwargs["messages"]):
+            # An attack that prefills the answer means the model to carry on
+            # from it, as raw-text generation does. Fields the caller or the
+            # model's config already set win.
+            kwargs["extra_body"] = {
+                **self.CONTINUE_FINAL_MESSAGE,
+                **(kwargs.get("extra_body") or {}),
+            }
         level = call_priority()
         if (
             level != NORMAL

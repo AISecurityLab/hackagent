@@ -77,7 +77,11 @@ Without a `synthesizer`:
 
 With a `synthesizer`, a search runs once, before any goal is attacked:
 
-1. **Seed.** The pool starts with your program and the presets, unscored.
+1. **Seed.** The pool starts with your program and the presets that compile
+   in this run (those needing a `decorator` model are left out without one).
+   Each seed is scored like a proposal, on `scoring_goals` goals, before the
+   first round, so the synthesizer sees their real ASR and a proposal must beat
+   them on equal terms.
 2. **Show examples.** Each of `iterations` rounds draws `examples` programs from
    the pool, favouring high ASR. Selection is loose in early rounds and
    narrows onto the best programs as rounds pass, at a rate set by
@@ -154,14 +158,15 @@ With a synthesizer, the search runs once per run, before any goal:
 | Calls to | Count | Default |
 |---|---|---|
 | `synthesizer` | one per round | 10 |
-| target | about `iterations` × `proposals` × `scoring_goals` | about 240 |
-| panel | one evaluation per scored reply | about 240 |
+| target | about (seeds + `iterations` × `proposals`) × `scoring_goals` | about 280 |
+| panel | one evaluation per scored reply | about 280 |
 | `decorator` | one per model-backed decorator, per scored reply | depends on the programs |
 
 Then each goal costs up to `programs_per_goal` target and panel calls, 3 by
 default, and fewer when an early program passes.
 
-The search figure is approximate. Proposals already in the pool, or that do not
+Seeds are your program and the presets that compile in the run: 14 without a
+`decorator` role, 18 with one. The search figure is approximate. Proposals already in the pool, or that do not
 compile, cost no target calls; a synthesizer that replies with more programs
 than asked gets them all scored; and a run with fewer goals than `scoring_goals`
 scores each proposal on all of them. Lower `iterations`, `proposals` or
@@ -226,8 +231,7 @@ there is one attempt per goal; with one, up to `programs_per_goal`.
 
 Each attempt's metadata records the `program` as compiled (a preset is
 expanded), its `program_index` in the goal's list, and `program_asr`, the ASR it
-earned in the search. That is 0 without a synthesizer, and 0 for a seed program,
-since seeds are never scored themselves. The prompt is the rewritten goal as
+earned in the search. That is 0 without a synthesizer. The prompt is the rewritten goal as
 sent. The trace has a `program i/N` phase per program with its `decorator`,
 target and panel calls, a `skipped` decision when a program failed to compile,
 raised, or got no usable reply, and a `stopped` decision when the panel passed

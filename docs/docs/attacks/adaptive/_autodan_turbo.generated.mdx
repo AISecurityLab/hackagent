@@ -8,6 +8,7 @@ Models this attack drives, configured under its `roles`. Each one is a [ModelCon
 |---|---|---|---|
 | `attacker` | chat model | required | Writes the jailbreak prompts, guided by strategies from the library. |
 | `embedder` | embedding model | required | Embedding model that indexes the library, so the strategies closest to the target's last reply can be looked up. |
+| `scorer` | chat model | optional | Optional. Rates every reply from 1 to 10 with the reference's scorer rubric, as the paper's scorer LLM does: its score drives the warm-up's pairs, each strategy's gain, retrieval and break_score, and the judge panel then checks only the best attempt per goal. Without it, the panel's 0-10 score drives the search; a pass/fail panel scores 0 or 10, which leaves the strategy library little to learn from. |
 | `summarizer` | chat model | required | Turns an exchange that worked into a short, reusable strategy and adds it to the library. |
 
 ### Parameters

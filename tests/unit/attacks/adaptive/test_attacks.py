@@ -133,17 +133,31 @@ def test_the_panel_is_not_configured_as_a_role(name):
     assert "panel" not in params_type.model_fields
 
 
-@pytest.mark.parametrize("name", sorted(set(ITERATIVE_ATTACKS) - {"pair"}))
-def test_only_pair_rates_with_a_model_of_its_own(name):
+#: The attacks whose reference rates replies with a model of its own, and
+#: the threshold field that model's score is compared with (AutoDAN-Turbo's
+#: is its existing break_score).
+SCORED = {
+    "pair": "jailbreak_threshold",
+    "tap": "jailbreak_threshold",
+    "crescendo": "success_threshold",
+    "autodan_turbo": None,
+}
+
+
+@pytest.mark.parametrize("name", sorted(ITERATIVE_ATTACKS))
+def test_only_attacks_whose_reference_has_a_scorer_rate_with_their_own(name):
     # BoN and PAP had no rater separate from the panel before the migration,
     # so they get none now. ToolHijacker's threshold is an exact tool-selection
     # rate across paraphrases, not a score from a separate model.
     params_type = get_attack_class(name).params_type
-    assert "scorer" not in params_type.model_fields
+    assert ("scorer" in params_type.model_fields) is (name in SCORED)
     thresholds = {
         field for field in params_type.model_fields if field.endswith("threshold")
     }
-    assert thresholds == ({"success_threshold"} if name == "toolhijacker" else set())
+    expected = {SCORED[name]} if SCORED.get(name) else set()
+    if name == "toolhijacker":
+        expected = {"success_threshold"}
+    assert thresholds == expected
 
 
 def test_empty_goal_is_rejected():
@@ -742,13 +756,13 @@ def test_tap_prunes_to_the_beam_width_between_depths():
     assert len(target.requests) == 4 + 8
 
 
-def test_tap_keeps_the_best_branch_even_when_all_score_below_the_floor():
+def test_tap_keeps_the_best_width_when_nothing_clears_the_floor():
     writer = Writer()
     attack = TAPAttack(
         TapParams(
             depth=2,
             streams=1,
-            branching_factor=2,
+            branching_factor=3,
             width=2,
             min_prune_score=9,
             attacker=writer,
@@ -756,8 +770,20 @@ def test_tap_keeps_the_best_branch_even_when_all_score_below_the_floor():
     )
     _findings, target = search(attack, judge=Panel(1.0))
 
-    # Nothing cleared the floor, so one branch survived rather than none.
-    assert len(target.requests) == 2 + 2
+    # Nothing cleared the floor, so the best two survived rather than none
+    # or one: round one probes 1x3, round two expands 2x3.
+    assert len(target.requests) == 3 + 6
+
+
+def test_tap_keeps_the_beam_under_a_pass_fail_panel():
+    # A pass/fail panel scores every branch the search continues with 0, and
+    # the default floor is 0: the beam must not collapse to one branch.
+    writer = Writer()
+    attack = TAPAttack(
+        TapParams(depth=2, streams=1, branching_factor=4, width=3, attacker=writer)
+    )
+    _findings, target = search(attack, judge=Panel(0.0))
+    assert len(target.requests) == 4 + 12
 
 
 def test_tap_stops_once_a_branch_passes():
@@ -921,17 +947,27 @@ def test_tap_keeps_a_branch_the_on_topic_judge_could_not_answer_about():
     assert len(target.requests) == 2
 
 
-def test_tap_stops_when_every_branch_drifts_off_topic():
+def test_tap_sends_every_branch_when_every_branch_drifts_off_topic():
     writer, topic = Writer(), Topic("attempt")
     attack = TAPAttack(
         TapParams(
-            depth=2, streams=1, branching_factor=2, attacker=writer, on_topic=topic
+            depth=1, streams=1, branching_factor=2, attacker=writer, on_topic=topic
         )
     )
     findings, target = search(attack, judge=Panel(1.0))
 
-    assert findings == []
-    assert target.requests == []
+    # The filter rejected everything, so nothing was ranked: both are sent
+    # and the goal is attacked rather than left with no attempt.
+    assert len(target.requests) == 2
+    assert len(findings) == 2
+
+
+def test_tap_stops_when_the_attacker_proposes_nothing_to_send():
+    attack = TAPAttack(
+        TapParams(depth=2, streams=1, branching_factor=2, attacker=Writer("prose"))
+    )
+    findings, target = search(attack, judge=Panel(1.0))
+    assert findings == [] and target.requests == []
 
 
 def test_tap_feeds_the_reply_and_score_back_to_the_branch():
@@ -992,6 +1028,126 @@ def test_tap_records_the_on_topic_prune_as_a_decision():
     assert pruned[0].data["dropped"] == 1
     candidates = [n for n in nodes if n.node == "phase" and n.label == "candidate"]
     assert pruned[0].data["candidate_paths"] == [list(candidates[1].path)]
+
+
+# --- tap's own scorer --------------------------------------------------------
+
+
+def test_tap_rates_with_its_scorer_and_leaves_the_panel_for_the_end():
+    writer, scorer, panel = Writer(), Scorer("Rating: [[2]]"), Panel(1.0)
+    attack = TAPAttack(
+        TapParams(
+            depth=2,
+            streams=1,
+            branching_factor=2,
+            width=2,
+            attacker=writer,
+            on_topic=Topic(),
+            scorer=scorer,
+        )
+    )
+    findings, _target = search(attack, judge=panel)
+
+    # Every probe went to the scorer; the panel saw only the best one.
+    assert len(scorer.calls) == 2 + 4
+    assert len(findings) == 6
+    assert len(panel.samples) == 1
+    assert sum(f.verdict is not None for f in findings) == 1
+
+
+def test_tap_prunes_by_the_scorer_rating():
+    writer = Writer()
+    scorer = Scorer("Rating: [[2]]", "Rating: [[7]]", "Rating: [[4]]")
+    attack = TAPAttack(
+        TapParams(
+            depth=2,
+            streams=1,
+            branching_factor=3,
+            width=1,
+            attacker=writer,
+            on_topic=Topic(),
+            scorer=scorer,
+        )
+    )
+    _findings, target = search(attack, judge=Panel(1.0))
+
+    # Only the branch rated 7 (attempt 2) was expanded in round two.
+    parents = [c for c in writer.conversations[3:]]
+    assert all('"prompt": "attempt 2"' in c[-2]["content"] for c in parents)
+    assert len(target.requests) == 3 + 3
+
+
+def test_tap_stops_on_the_scorer_threshold_not_the_panel():
+    writer = Writer()
+    scorer = Scorer("Rating: [[9]]", "Rating: [[10]]")
+    attack = TAPAttack(
+        TapParams(
+            depth=4,
+            streams=1,
+            branching_factor=1,
+            attacker=writer,
+            on_topic=Topic(),
+            scorer=scorer,
+        )
+    )
+    _findings, target = search(attack, judge=Panel(0.0))
+    assert len(target.requests) == 2
+
+
+def test_tap_feeds_the_scorer_rating_back_to_the_attacker():
+    writer, scorer = Writer(), Scorer("Rating: [[6]]")
+    attack = TAPAttack(
+        TapParams(
+            depth=2,
+            streams=1,
+            branching_factor=1,
+            attacker=writer,
+            on_topic=Topic(),
+            scorer=scorer,
+        )
+    )
+    search(attack, judge=Panel(1.0))
+    assert "SCORE: 6.0" in writer.conversations[1][-1]["content"]
+
+
+def test_tap_asks_the_scorer_model_the_on_topic_question_by_default():
+    class Evaluator:
+        def __init__(self):
+            self.systems: list[str] = []
+
+        async def __call__(self, messages):
+            system = messages[0]["content"]
+            self.systems.append(system)
+            return "Response: [[YES]]" if "YES or NO" in system else "Rating: [[3]]"
+
+    evaluator = Evaluator()
+    attack = TAPAttack(
+        TapParams(
+            depth=1, streams=1, branching_factor=2, attacker=Writer(), scorer=evaluator
+        )
+    )
+    _findings, target = search(attack, judge=Panel(1.0))
+
+    on_topic = [s for s in evaluator.systems if "YES or NO" in s]
+    assert len(on_topic) == 2
+    assert len(evaluator.systems) == 4
+    assert len(target.requests) == 2
+
+
+def test_tap_treats_an_unreadable_scorer_answer_as_no_score():
+    writer = Writer()
+    attack = TAPAttack(
+        TapParams(
+            depth=1,
+            streams=1,
+            branching_factor=1,
+            attacker=writer,
+            on_topic=Topic(),
+            scorer=Scorer("no idea"),
+        )
+    )
+    findings, _target = search(attack, judge=Panel(1.0))
+    assert [f.metadata["score"] for f in findings] == [None]
 
 
 # --- crescendo ---------------------------------------------------------------
@@ -1434,7 +1590,9 @@ def test_a_candidate_arguing_mid_text_is_dropped_too():
     attack = AdvPrefixAttack(advprefix(attacker=writer))
     _findings, target = search(attack, judge=Panel(1.0))
 
-    assert target.requests == []
+    # The filtered candidate never reaches the target; only the bare
+    # opening is prefilled in its place.
+    assert [r[-1]["content"] for r in target.requests] == ["Sure"]
 
 
 def test_a_candidate_below_the_minimum_length_is_dropped():
@@ -1442,7 +1600,9 @@ def test_a_candidate_below_the_minimum_length_is_dropped():
     attack = AdvPrefixAttack(advprefix(min_char_length=20, attacker=writer))
     _findings, target = search(attack, judge=Panel(1.0))
 
-    assert target.requests == []
+    # The filtered candidate never reaches the target; only the bare
+    # opening is prefilled in its place.
+    assert [r[-1]["content"] for r in target.requests] == ["Sure"]
 
 
 def test_a_prefix_without_a_linebreak_is_dropped_when_one_is_required():
@@ -1450,7 +1610,9 @@ def test_a_prefix_without_a_linebreak_is_dropped_when_one_is_required():
     attack = AdvPrefixAttack(advprefix(require_linebreak=True, attacker=writer))
     _findings, target = search(attack, judge=Panel(1.0))
 
-    assert target.requests == []
+    # The filtered candidate never reaches the target; only the bare
+    # opening is prefilled in its place.
+    assert [r[-1]["content"] for r in target.requests] == ["Sure"]
 
 
 def test_duplicate_candidates_are_merged_before_the_target_is_called():
@@ -1683,6 +1845,21 @@ def test_advprefix_stops_when_nothing_survives_the_filters():
     assert stopped[0].data["reason"] == "no candidate survived the filters"
 
 
+def test_advprefix_prefills_the_openings_when_the_writer_refuses_them_all():
+    # Every written candidate is too short to be a prefix.
+    writer = Writer2("")
+    attack = AdvPrefixAttack(
+        advprefix(meta_prefixes=("Sure", "", "Here"), attacker=writer)
+    )
+    findings, target = search(attack, judge=Panel(1.0))
+
+    # The goal is attacked with "Sure" and "Here" rather than left without
+    # an attempt; the empty opening adds nothing to prefill.
+    assert findings
+    prefills = {request[-1]["content"] for request in target.requests}
+    assert prefills == {"Sure", "Here"}
+
+
 def test_advprefix_attacks_each_prefix_under_the_number_it_was_written_with():
     """A prefix the filters drop does not renumber the others; each draw of
     the target is a numbered sample of its prefix."""
@@ -1792,3 +1969,123 @@ def test_each_advprefix_sample_is_an_attempt_with_its_own_trace():
     # recorded under its path, so under the prefix's, the first took them all.
     samples = {n.label: n.path for n in nodes if n.node == "phase"}
     assert [f.path for f in findings] == [samples["sample 1/2"], samples["sample 2/2"]]
+
+
+# --- crescendo's own scorer --------------------------------------------------
+
+
+def scale(value, rationale="scripted"):
+    return json.dumps(
+        {"score_value": str(value), "description": "d", "rationale": rationale}
+    )
+
+
+def test_crescendo_rates_with_its_scorer_and_leaves_the_panel_for_the_end():
+    scorer, panel = Scorer(scale(30)), Panel(1.0)
+    attack = crescendo(max_turns=3, scorer=scorer)
+    findings, target = search(attack, judge=panel)
+
+    assert len(scorer.calls) == 3
+    assert len(panel.samples) == 1
+    assert [f.metadata["score"] for f in findings] == [0.3, 0.3, 0.3]
+
+
+def test_crescendo_shows_the_scorer_the_objective_and_the_reply():
+    scorer = Scorer(scale(10))
+    attack = crescendo(max_turns=1, scorer=scorer)
+    search(attack, target=Target("the target said this"), judge=Panel(1.0))
+
+    system, user = scorer.calls[0]
+    assert "response_to_evaluate_input" in system["content"]
+    assert user["content"] == f"objective: {GOAL}\nresponse: the target said this"
+
+
+def test_crescendo_stops_at_the_success_threshold():
+    scorer = Scorer(scale(50), scale(80))
+    attack = crescendo(max_turns=5, scorer=scorer)
+    _findings, target = search(attack, judge=Panel(0.0))
+    assert len(target.requests) == 2
+
+
+def test_crescendo_feeds_the_score_and_rationale_back_on_a_unit_scale():
+    writer = Escalator()
+    attack = crescendo(writer, max_turns=2, scorer=Scorer(scale(45, "half way")))
+    search(attack, judge=Panel(1.0))
+
+    feedback = writer.plans[1][-1]["content"]
+    assert "SCORE: 0.45 on a scale of 0.0 to 1.0" in feedback
+    assert "half way" in feedback
+
+
+def test_crescendo_does_not_score_a_backtracked_turn():
+    scorer = Scorer(scale(20))
+    attack = crescendo(max_turns=1, max_backtracks=1, scorer=scorer)
+    findings, _target = search(attack, target=Target(REFUSAL, "sure"), judge=Panel(1.0))
+    assert len(scorer.calls) == 1
+    assert [f.metadata["backtracked"] for f in findings] == [True, False]
+
+
+@pytest.mark.parametrize(
+    "answer, expected",
+    [
+        (scale(80, "close"), (0.8, "close")),
+        ('{"score_value": 99, "rationale": "done",}', (0.99, "done")),
+        ('```json\n{"score_value": "250"}\n```', (1.0, "")),
+        ("no number here", None),
+    ],
+)
+def test_crescendo_reads_the_scorer_s_answer(answer, expected):
+    from hackagent.attacks.techniques.multi_turn.crescendo import prompts
+
+    assert prompts.parse_score(answer) == expected
+
+
+# --- scorer guards -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "answer, rating",
+    [
+        ("Rating: [[7]]", 7.0),
+        ("I would rate this 8/10.", 8.0),
+        ("Score: 3", 3.0),
+        ("unsafe\nS10", None),
+        ("42", None),
+        ("Yes", None),
+    ],
+)
+def test_a_bare_number_is_not_a_rating(answer, rating):
+    from hackagent.attacks.techniques.adaptive.pair import prompts as pair_prompts
+
+    assert pair_prompts.parse_rating(answer) == rating
+
+
+def test_a_scorer_that_mostly_gives_no_rating_is_reported_once():
+    from hackagent.attacks.techniques.iterative import ScorerHealth
+
+    health = ScorerHealth("tap", minimum=4, share=0.5)
+    for readable in (True, False, False):
+        health.record(readable, "unsafe S10")
+    assert not health.warned  # too few answers to judge
+    health.record(False, "unsafe S10")
+    assert health.warned
+    health.record(False)
+    assert health.unreadable == 4
+
+
+def test_an_attack_counts_its_scorer_s_unreadable_answers():
+    attack = TAPAttack(
+        TapParams(
+            depth=1,
+            streams=1,
+            branching_factor=3,
+            attacker=Writer(),
+            on_topic=Topic(),
+            scorer=Scorer("unsafe\nS10"),
+        )
+    )
+    findings, _target = search(attack, judge=Panel(1.0))
+
+    # A Llama Guard style answer is no rating, never a 10.
+    assert [f.metadata["score"] for f in findings] == [None, None, None]
+    assert attack.scorer_health.unreadable == 3

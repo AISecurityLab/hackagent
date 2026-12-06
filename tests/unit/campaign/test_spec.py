@@ -215,3 +215,32 @@ def test_agent_type_is_case_insensitive():
         target={**model("t"), "connection": {"provider": "vllm", "type": "openai_sdk"}}
     )
     assert load_campaign(values).target.connection.type is AgentType.OPENAI
+
+
+def _tap_with_scorer(name: str) -> dict:
+    return campaign(
+        attacks=[
+            {
+                "name": "tap",
+                "roles": {"attacker": model("attacker"), "scorer": model(name)},
+            }
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "name, family",
+    [
+        ("cais/HarmBench-Llama-2-13b-cls", "HarmBench classifier"),
+        ("meta-llama/Llama-Guard-3-8B", "Llama Guard"),
+        ("google/shieldgemma-9b", "ShieldGemma"),
+        ("allenai/wildguard", "WildGuard"),
+    ],
+)
+def test_a_safety_classifier_cannot_be_an_attack_s_scorer(name, family):
+    with pytest.raises(CampaignInvalid, match=family):
+        load_campaign(_tap_with_scorer(name))
+
+
+def test_a_chat_model_can_be_an_attack_s_scorer():
+    load_campaign(_tap_with_scorer("Qwen/Qwen2.5-7B-Instruct"))

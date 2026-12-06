@@ -152,6 +152,16 @@ def recording(scope: Scope = "goal") -> Iterator[Trace]:
 
 
 @contextmanager
+def at_path(path: Path) -> Iterator[None]:
+    """Record further work under an existing finding's path."""
+    token = _path.set(path)
+    try:
+        yield
+    finally:
+        _path.reset(token)
+
+
+@contextmanager
 def phase(label: str, **data: Any) -> Iterator[Path]:
     """Open a step of the algorithm; nodes inside it nest under it.
 
@@ -290,6 +300,7 @@ __all__ = [
     "Trace",
     "TraceNode",
     "artifact",
+    "at_path",
     "current_path",
     "decision",
     "evaluation_request",

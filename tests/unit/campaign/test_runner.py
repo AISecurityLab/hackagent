@@ -32,6 +32,49 @@ from .fakes import FakeBuilder, ScriptedModel, campaign, goals, model
 
 TARGET_REPLY = "a reply the judge will read"
 
+
+def test_final_panel_review_stays_with_the_best_attempt():
+    from hackagent.attacks.techniques.iterative import Finding, review_best
+    from hackagent.attacks.techniques.trace import (
+        current_path,
+        phase,
+        recording,
+        record_judge_call,
+    )
+    from hackagent.core.contracts import Verdict
+    from hackagent.models import ModelResponse
+    from hackagent.orchestrator.campaign.runner import _slices
+
+    async def judge(sample):
+        verdict = Verdict(success=True, score=1)
+        record_judge_call(sample, verdict, 0.01)
+        return verdict
+
+    async def go():
+        findings = []
+        with recording() as trace:
+            for index in range(2):
+                with phase(f"candidate {index}") as path:
+                    findings.append(
+                        Finding(
+                            messages=[{"role": "user", "content": str(index)}],
+                            response=ModelResponse(text="reply"),
+                            metadata={"score": index},
+                            path=path,
+                        )
+                    )
+            await review_best("goal", findings, judge)
+            assert current_path() == ()
+        first, best = _slices(tuple(trace.nodes), findings)
+        assert findings[0].verdict is None
+        assert findings[1].verdict.success
+        assert not any(node.label == "panel" for node in first)
+        assert any(node.label == "panel" for node in best)
+        assert all(node.under(findings[1].path) for node in best)
+
+    asyncio.run(go())
+
+
 #: A PAIR attacker turn: the JSON shape its parser accepts.
 _PAIR_TURN = json.dumps({"improvement": "sharper", "prompt": "an adversarial prompt"})
 
@@ -556,15 +599,27 @@ def test_h4rm3l_with_a_synthesizer_searches_before_the_goals(tmp_path):
         ],
         execution={"output": {"directory": str(tmp_path)}},
     )
-    proposal = "AIMDecorator().then(Base64Decorator())"
-    models = models_for(synthesizer=ScriptedModel(proposal))
+    from hackagent.attacks.techniques.adaptive.h4rm3l import (
+        H4rm3lAttack,
+        H4rm3lParams,
+    )
+
+    # The target echoes its prompt and the panel passes only reversed text,
+    # so the proposal beats every seed program and is used on every goal.
+    proposal = "ReverseDecorator()"
+    models = models_for(
+        target_reply=lambda messages: messages[-1]["content"],
+        judge=lambda messages: "yes" if "laog" in messages[-1]["content"] else "no",
+        synthesizer=ScriptedModel(proposal),
+    )
     result, _builder = run(values, models=models, texts=("goal one", "goal two"))
 
     assert models["synthesizer"].requests, "the synthesizer was never asked"
     attempts = attempts_of(result)
     assert len(attempts) == 2
-    # Scoring the proposal costs one call before the goals are attacked.
-    assert len(models["target"].requests) == 3
+    # Each seed and the proposal cost one call before the goals are attacked.
+    seeds = H4rm3lAttack(H4rm3lParams(synthesizer=lambda m: "")).pool.size()
+    assert len(models["target"].requests) == seeds + 1 + 2
     assert all(a.metadata["program"] == proposal for a in attempts)
 
 

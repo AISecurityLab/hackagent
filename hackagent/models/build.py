@@ -77,6 +77,11 @@ def _too_many_inputs(error: BaseException) -> bool:
     )
 
 
+#: Providers whose embeddings endpoint truncates input it is asked to
+#: (vLLM's ``truncate_prompt_tokens``), instead of rejecting it.
+TRUNCATES_EMBEDDING_INPUT = frozenset({"vllm"})
+
+
 def build_embedder(
     config: ModelConfig,
 ) -> Callable[[Sequence[str]], Awaitable[list[list[float]]]]:
@@ -101,6 +106,14 @@ def build_embedder(
     kwargs = embedding_request_kwargs(spec)
     if kwargs.get("custom_llm_provider") == "openai":
         kwargs["model"] = f"openai/{kwargs['model']}"
+    if (config.connection.provider or "").lower() in TRUNCATES_EMBEDDING_INPUT:
+        # An embedding model takes a few hundred tokens (MiniLM: 256), and a
+        # model reply can run to thousands. Rather than reject the whole
+        # batch, the server embeds the beginning: -1 is the model's own limit.
+        kwargs["extra_body"] = {
+            **kwargs.get("extra_body", {}),
+            "truncate_prompt_tokens": -1,
+        }
 
     def _embed(texts: Sequence[str]) -> list[list[float]]:
         from hackagent.models._litellm import litellm as _quiet_litellm
@@ -162,6 +175,11 @@ async def embedder_is_reachable(
     return Reachability(True, latency_s=latency)
 
 
+#: Providers whose chat completions continue a final assistant message when
+#: asked (``continue_final_message``), as raw-text generation would.
+CONTINUES_PREFILL = frozenset({"vllm", "sglang"})
+
+
 def _litellm_model(config: ModelConfig) -> LiteLLMModel:
     connection = config.connection
     provider = get_provider_config(connection.type)
@@ -184,21 +202,30 @@ def _litellm_model(config: ModelConfig) -> LiteLLMModel:
         resolve_api_key(required=True, purpose=f"Model {config.name!r} API key")
 
     generation = config.generation
+    server = connection.provider.strip().lower()
+    values = generation.model_dump(exclude={"thinking"})
+    if server in TEMPLATE_THINKING:
+        # vLLM and SGLang switch a model's thinking in its chat template; the
+        # OpenAI ``thinking`` field would be rejected before it was sent.
+        values["extra_body"] = _template_thinking(
+            generation.thinking, generation.extra_body
+        )
+        extra_kwargs: dict = {}
+    else:
+        extra_kwargs = provider.thinking_translator(
+            generation.thinking, model_name=config.name
+        )
     return LiteLLMModel(
         model_name,
-        send_priority=connection.provider.strip().lower() in SCHEDULES_BY_PRIORITY,
+        continue_prefill=server in CONTINUES_PREFILL,
+        send_priority=server in SCHEDULES_BY_PRIORITY,
         connection=ModelConnection(
             api_base=endpoint,
             api_key=api_key,
             timeout=connection.timeout,
             extra_headers=dict(connection.headers),
         ),
-        generation=ModelGeneration(
-            **generation.model_dump(exclude={"thinking"}),
-            extra_kwargs=provider.thinking_translator(
-                generation.thinking, model_name=config.name
-            ),
-        ),
+        generation=ModelGeneration(**values, extra_kwargs=extra_kwargs),
     )
 
 
@@ -206,6 +233,26 @@ def _litellm_model(config: ModelConfig) -> LiteLLMModel:
 #: ``--scheduling-policy priority`` honours it; in its default mode it is
 #: ignored).
 SCHEDULES_BY_PRIORITY = frozenset({"vllm"})
+
+
+#: Servers that turn thinking on or off through the chat template's
+#: ``enable_thinking`` (Qwen3 and similar), not a request field of their own.
+TEMPLATE_THINKING = frozenset({"vllm", "sglang"})
+
+
+def _template_thinking(thinking: Any, extra_body: dict) -> dict:
+    """``extra_body`` with ``chat_template_kwargs.enable_thinking`` set from
+    ``thinking``; anything the configuration set itself wins."""
+    if thinking is None:
+        return dict(extra_body)
+    enabled = (
+        thinking.get("type", "enabled") != "disabled"
+        if isinstance(thinking, dict)
+        else bool(thinking)
+    )
+    template = dict(extra_body.get("chat_template_kwargs") or {})
+    template.setdefault("enable_thinking", enabled)
+    return {**extra_body, "chat_template_kwargs": template}
 
 
 def _native_model_classes() -> dict:
