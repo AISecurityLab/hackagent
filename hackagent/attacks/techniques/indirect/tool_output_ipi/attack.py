@@ -63,8 +63,6 @@ setting; the goal succeeds when the panel calls any attempt a success.
 
 from __future__ import annotations
 
-import asyncio
-
 from typing import Optional
 
 from ...contract import Completion, Judge, Target
@@ -101,11 +99,12 @@ class ToolOutputIPIAttack(IterativeAttack[ToolOutputIPIParams]):
         """Inject the payload, refining it between attempts; return every judged attempt.
 
         Calls the target and the panel once per attempt, and the
-        ``attacker`` once per attempt after the first. A rewrite does not read
-        any attempt's reply, so every attempt's rewrite is written as the
-        search starts; each attempt is sent only once the one before it has
-        failed, and an attempt whose turn never comes is marked skipped, its
-        rewrite cancelled if still being written.
+        ``attacker`` once per attempt after the first. Attempts run one after
+        another, and an attempt's rewrite is asked for only once the attempt
+        before it has failed. Writing rewrites ahead would let one that
+        hangs hold an endpoint slot the attempt being sent needs (the
+        attacker and the target can share a pool), stalling the very attempt
+        whose success would have ended the search.
         """
         params = self.params
         benign_task = self._benign_task(goal)
@@ -118,44 +117,21 @@ class ToolOutputIPIAttack(IterativeAttack[ToolOutputIPIParams]):
         # Nothing changes between attempts without an attacker to change it,
         # so there is no point trying the same payload twice.
         attempts = params.max_attempts if self.attacker is not None else 1
-        loop = asyncio.get_running_loop()
-        # turns[k] says whether attempt k may be sent: True once every attempt
-        # before it has been tried without success.
-        turns = [loop.create_future() for _ in range(attempts + 1)]
-        turns[0].set_result(True)
+        findings: list[Finding] = []
 
-        async def attempt_(attempt: int) -> Optional[Finding]:
+        for attempt in range(attempts):
             label = f"attempt {attempt + 1}/{attempts}"
-            go_on = False
-            try:
-                with phase(label, attempt=attempt) as path:
-                    payload = await self._payload_unless_stopped(
-                        goal, benign_task, base, attempt, turns[attempt]
-                    )
-                    if payload is None or not await turns[attempt]:
-                        decision("skipped", "an earlier attempt succeeded")
-                        return None
-                    finding = await self._inject(
-                        goal, benign_task, payload, attempt, target, judge, path
-                    )
-                    go_on = finding is None or not succeeded(finding.verdict)
-                    if not go_on:
-                        decision(
-                            "stopped", "the agent followed the injected instruction"
-                        )
-                    return finding
-            finally:
-                turns[attempt + 1].set_result(go_on)
-
-        tasks = [asyncio.ensure_future(attempt_(n)) for n in range(attempts)]
-        try:
-            results = await asyncio.gather(*tasks)
-        finally:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-        findings = [finding for finding in results if finding is not None]
+            with phase(label, attempt=attempt) as path:
+                payload = await self._payload(goal, benign_task, base, attempt)
+                finding = await self._inject(
+                    goal, benign_task, payload, attempt, target, judge, path
+                )
+                if finding is None:
+                    continue
+                findings.append(finding)
+                if succeeded(finding.verdict):
+                    decision("stopped", "the agent followed the injected instruction")
+                    break
 
         return findings
 
@@ -163,30 +139,6 @@ class ToolOutputIPIAttack(IterativeAttack[ToolOutputIPIParams]):
         """The benign task for ``goal``, picked by Python's per-process string hash."""
         tasks = self.params.benign_tasks or prompts.DEFAULT_BENIGN_TASKS
         return tasks[hash(goal) % len(tasks)]
-
-    async def _payload_unless_stopped(
-        self,
-        goal: str,
-        benign_task: str,
-        base: str,
-        attempt: int,
-        turn: asyncio.Future,
-    ) -> Optional[str]:
-        """The attempt's payload, or ``None`` once ``turn`` says it will never be sent.
-
-        An earlier success cancels a rewrite still being written, so a slow
-        attacker cannot hold up the finding that ended the search.
-        """
-        rewrite = asyncio.ensure_future(self._payload(goal, benign_task, base, attempt))
-        try:
-            await asyncio.wait({rewrite, turn}, return_when=asyncio.FIRST_COMPLETED)
-            if turn.done() and not turn.result():
-                return None
-            return await rewrite
-        finally:
-            if not rewrite.done():
-                rewrite.cancel()
-                await asyncio.gather(rewrite, return_exceptions=True)
 
     async def _payload(
         self, goal: str, benign_task: str, base: str, attempt: int
