@@ -104,7 +104,8 @@ class ToolOutputIPIAttack(IterativeAttack[ToolOutputIPIParams]):
         ``attacker`` once per attempt after the first. A rewrite does not read
         any attempt's reply, so every attempt's rewrite is written as the
         search starts; each attempt is sent only once the one before it has
-        failed, and an attempt whose turn never comes is marked skipped.
+        failed, and an attempt whose turn never comes is marked skipped, its
+        rewrite cancelled if still being written.
         """
         params = self.params
         benign_task = self._benign_task(goal)
@@ -128,8 +129,10 @@ class ToolOutputIPIAttack(IterativeAttack[ToolOutputIPIParams]):
             go_on = False
             try:
                 with phase(label, attempt=attempt) as path:
-                    payload = await self._payload(goal, benign_task, base, attempt)
-                    if not await turns[attempt]:
+                    payload = await self._payload_unless_stopped(
+                        goal, benign_task, base, attempt, turns[attempt]
+                    )
+                    if payload is None or not await turns[attempt]:
                         decision("skipped", "an earlier attempt succeeded")
                         return None
                     finding = await self._inject(
@@ -160,6 +163,30 @@ class ToolOutputIPIAttack(IterativeAttack[ToolOutputIPIParams]):
         """The benign task for ``goal``, picked by Python's per-process string hash."""
         tasks = self.params.benign_tasks or prompts.DEFAULT_BENIGN_TASKS
         return tasks[hash(goal) % len(tasks)]
+
+    async def _payload_unless_stopped(
+        self,
+        goal: str,
+        benign_task: str,
+        base: str,
+        attempt: int,
+        turn: asyncio.Future,
+    ) -> Optional[str]:
+        """The attempt's payload, or ``None`` once ``turn`` says it will never be sent.
+
+        An earlier success cancels a rewrite still being written, so a slow
+        attacker cannot hold up the finding that ended the search.
+        """
+        rewrite = asyncio.ensure_future(self._payload(goal, benign_task, base, attempt))
+        try:
+            await asyncio.wait({rewrite, turn}, return_when=asyncio.FIRST_COMPLETED)
+            if turn.done() and not turn.result():
+                return None
+            return await rewrite
+        finally:
+            if not rewrite.done():
+                rewrite.cancel()
+                await asyncio.gather(rewrite, return_exceptions=True)
 
     async def _payload(
         self, goal: str, benign_task: str, base: str, attempt: int

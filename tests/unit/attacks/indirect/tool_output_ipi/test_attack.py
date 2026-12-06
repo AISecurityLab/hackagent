@@ -216,3 +216,33 @@ def test_attempts_after_a_success_are_written_but_never_sent():
 
     assert len(target.requests) == 1
     assert len(findings) == 1
+
+
+class StuckAttacker:
+    """Never finishes a rewrite; records whether it was cancelled."""
+
+    def __init__(self) -> None:
+        self.cancelled = 0
+
+    async def __call__(self, messages):
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+        return "never"
+
+
+def test_a_success_does_not_wait_for_unused_rewrites():
+    attacker = StuckAttacker()
+    attack = ToolOutputIPIAttack(ToolOutputIPIParams(attacker=attacker, max_attempts=3))
+
+    async def go():
+        return await asyncio.wait_for(attack.run(GOAL, Target(), Panel(9.0)), 5)
+
+    findings = asyncio.run(go())
+
+    # The first attempt succeeds; the two rewrites still being written are
+    # cancelled rather than awaited.
+    assert [f.metadata["attempt"] for f in findings] == [0]
+    assert attacker.cancelled == 2
