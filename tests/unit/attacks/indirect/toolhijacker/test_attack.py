@@ -349,10 +349,8 @@ def test_a_failing_phrasing_stops_its_siblings_before_the_goal_ends():
 
     async def go():
         with recording():
-            try:
+            with pytest.raises(RuntimeError, match="transport down"):
                 await attack.run(TASK, target)
-            except RuntimeError:
-                pass
         target.failed_at = True
         await asyncio.sleep(0.1)
 

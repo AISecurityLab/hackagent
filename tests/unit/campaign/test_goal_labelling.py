@@ -77,6 +77,8 @@ class _Overlapping:
         try:
             await asyncio.wait_for(self.all_in.wait(), timeout=0.2)
         except asyncio.TimeoutError:
+            # Under a concurrency cap fewer than ``expected`` calls can ever
+            # overlap, so the wait runs out and the call simply completes.
             pass
         finally:
             self.in_flight -= 1
