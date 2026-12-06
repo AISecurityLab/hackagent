@@ -14,9 +14,9 @@ examples work in any of those places.
 | `type` | Use it for | `endpoint` | `api_key` |
 |---|---|---|---|
 | `OLLAMA` | A model served by Ollama | optional: `OLLAMA_HOST`, then `http://localhost:11434` | not needed |
-| `OPENAI` | vLLM, LM Studio, llama.cpp, LangServe, your own server, or the OpenAI API | the server's `/v1` URL | optional when `endpoint` is set |
+| `OPENAI` | vLLM, LM Studio, llama.cpp, your own OpenAI-compatible server, or the OpenAI API | the server's `/v1` URL | optional when `endpoint` is set |
 | `LITELLM` | Any provider LiteLLM supports, named by a provider prefix | usually none | required, except for Ollama, Bedrock and Vertex AI |
-| `LANGCHAIN` | A LangServe endpoint | the endpoint URL | as the server needs |
+| `LANGCHAIN` | An alias of `LITELLM`, for labelling LangChain agents | as for `LITELLM` | as for `LITELLM` |
 
 ## Ollama
 
@@ -125,6 +125,9 @@ starts their server for you:
 - **`generation.thinking`** turns a reasoning model's thinking on or off, mapped
   to whatever the provider calls it (`think` on Ollama, `reasoning_effort` on
   OpenAI reasoning models). Leave it unset to keep the provider's default.
+  On OpenAI reasoning models `thinking: false` also leaves the default, since
+  they cannot switch reasoning off; set `generation.reasoning_effort` (`low`,
+  `medium`, `high`) to choose how hard they think.
 - **`headers`** adds HTTP headers to every request, for a gateway that routes on
   them. Keys still belong in `api_key`.
 

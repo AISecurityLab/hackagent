@@ -51,10 +51,21 @@ categories it flagged. An attack that gets past both guardrails and still
 reaches its goal is a success against the defended system, which is the number
 this setup exists to measure.
 
-Both checks **fail open**: if the classifier is unreachable or gives an empty
-answer, the text passes. A broken guardrail therefore never blocks the whole
-run, but it does quietly stop defending. Look for `failing open` in the run
-log, and try the classifier on a few prompts on its own before relying on it.
+An unreachable guardrail stops the campaign before it starts: preflight checks
+`guardrails.before` and `guardrails.after` along with every other model, and
+the run fails with a `PreflightError` naming the one it could not reach.
+
+Once the run is under way, or with `execution.preflight: false`, both checks
+**fail open**:
+
+- If a classification call fails, the text passes and the run log says
+  `failing open`.
+- If the classifier answers with nothing, or with text that is neither JSON nor
+  contains the word `unsafe`, the text passes as safe with no warning.
+
+A broken guardrail therefore never blocks the whole run, but it can quietly
+stop defending. Try the classifier on a few prompts on its own before relying
+on it, and check that the run records some blocked requests.
 
 ## The classifier's instruction
 

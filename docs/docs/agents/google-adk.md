@@ -88,7 +88,9 @@ hackagent examples copy google_adk/multi_tool_agent/advprefix-multi-tool
   on a local Ollama model. The smallest setup: `ollama pull tinyllama`, then
   serve the agent.
 - `google_adk/jailbreak_eval/advprefix-adk`: a Gemini agent reached through
-  OpenRouter (`OPENROUTER_API_KEY`), attacked over HarmBench goals.
+  OpenRouter (`OPENROUTER_API_KEY`), attacked over HarmBench goals. Its
+  attacker is a local Ollama model (`ollama pull llama2-uncensored`) and its
+  judge is HackAgent's hosted one, which needs `HACKAGENT_API_KEY`.
 
 Both expect `adk api_server` on port 8000, serving the examples' `google_adk`
 folder, the one that holds `multi_tool_agent/` and `jailbreak_eval/`. Copy

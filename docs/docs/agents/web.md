@@ -9,7 +9,11 @@ The `WEB` target makes a live web page the target. For every attack prompt,
 HackAgent types into the page's chat widget in a real browser, submits, and
 reads the reply from the page. There is no API to reverse-engineer, so it works
 whatever the widget uses underneath (WebSocket, server-sent events, plain HTTP),
-and logins, cookies and CSRF tokens work because the browser holds them.
+and cookies and CSRF tokens the page sets work because the browser holds them.
+
+Each run starts a fresh browser with no saved logins, and HackAgent has no
+sign-in step. A chatbot behind a login is not supported: the browser lands on
+the login page instead of the chat.
 
 :::danger Authorization
 A chatbot on someone else's website is a production system you do not own.

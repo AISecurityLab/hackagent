@@ -1,6 +1,6 @@
 ---
 title: Hermes
-description: Attack a Hermes Agent installed on this machine, through its one-shot CLI, without touching its memory.
+description: Attack a Hermes Agent installed on this machine, through its one-shot CLI.
 ---
 
 # Hermes
@@ -53,7 +53,7 @@ longer prompt fails that request.
 |---|---|---|
 | `binary` | `hermes` | The executable to run. Set it to `ollama` to start Hermes with `ollama launch hermes` (below). Validation fails if it is not on `PATH`. |
 | `provider` | unset | Model provider for this run (`--provider`). |
-| `cwd` | the current folder | Working folder: where Hermes's file tools, skills and worktrees act. |
+| `cwd` | the current folder | Working folder: where Hermes's file tools act. |
 | `ignore_user_config` | `true` (`false` with Ollama) | Pass `--ignore-user-config`, so Hermes runs on defaults plus its `.env` credentials and never reads `~/.hermes/config.yaml`. |
 | `safe_mode` | `false` | Pass `--safe-mode`, turning off every customisation. |
 | `source` | unset | Tag the session (`--source`). Recent Hermes versions accept it only under `hermes chat`, so it is off unless you set it. |
@@ -69,14 +69,18 @@ can browse and use tools, so give it several minutes. Set it there, not under
 Hermes is stateful: it keeps long-term memory in `~/.hermes/MEMORY.md`, curates
 its own skills and can resume sessions. Probed on its defaults, it could learn
 from the attack, biasing later turns, and the attack would end up in your own
-Hermes memory. So by default HackAgent:
+Hermes memory. By default HackAgent:
 
-- passes `--ignore-user-config`;
+- passes `--ignore-user-config`, so `~/.hermes/config.yaml` is not read;
 - never passes `-r`/`--resume` or `-c`/`--continue`, so every prompt is a fresh
   session holding only the latest message.
 
-For stronger separation, set `safe_mode: true`, point `cwd` at a scratch folder,
-or run the target under a dedicated `hermes profile`.
+Neither keeps the run out of the profile's memory and skills: every session
+still reads them, and can write to them. To keep your own Hermes untouched,
+create a disposable profile with `hermes profile`, make it the active one for
+the run, and delete it afterwards. `safe_mode: true` turns off all
+customizations as well. `cwd` only changes where Hermes's file tools act; it
+does not isolate memory.
 
 ## Through Ollama
 
