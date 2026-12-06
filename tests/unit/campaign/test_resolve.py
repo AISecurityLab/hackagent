@@ -118,6 +118,59 @@ def test_ollama_models_share_the_server_their_client_calls(monkeypatch):
     assert list(resolved.limits.limits) == ["http://localhost:11434"]
 
 
+def _hosted(name: str, type_: str = "OPENAI", cap: int = 2) -> dict:
+    return {
+        "name": name,
+        "connection": {
+            "provider": "openai",
+            "type": type_,
+            "api_key": "sk-test",
+            "max_concurrency": cap,
+        },
+    }
+
+
+def test_hosted_models_without_an_endpoint_share_their_providers_api():
+    """Two OpenAI models with no endpoint call the same default API: one pool,
+    so the connection's max_concurrency caps their calls together."""
+    resolved = _resolve(
+        target=_hosted("gpt-4o"),
+        evaluation={
+            "judges": [{**_hosted("gpt-4o-mini"), "scoring": {"type": "harmbench"}}]
+        },
+        execution={"concurrency": {"target": 8, "judge": 8, "adaptive": True}},
+    )
+    assert list(resolved.limits.limits) == ["openai"]
+    assert resolved.limits.limits["openai"].maximum == 2
+
+
+def test_a_litellm_model_without_an_endpoint_is_pooled_by_its_routed_provider():
+    resolved = _resolve(
+        target=_hosted("mistral/model-x", "LITELLM"),
+        evaluation={
+            "judges": [
+                {
+                    **_hosted("mistral/model-y", "LITELLM"),
+                    "scoring": {"type": "harmbench"},
+                }
+            ]
+        },
+    )
+    assert list(resolved.limits.limits) == ["mistral"]
+
+
+def test_launched_agents_without_an_endpoint_keep_a_pool_each():
+    agent = lambda name: {  # noqa: E731
+        "name": name,
+        "connection": {"provider": "codex", "type": "CODEX"},
+    }
+    resolved = _resolve(
+        target=agent("one"),
+        evaluation={"judges": [{**agent("two"), "scoring": {"type": "harmbench"}}]},
+    )
+    assert sorted(resolved.limits.limits) == ["codex/one", "codex/two"]
+
+
 def test_a_launched_agent_keeps_the_cap_its_connection_sets():
     """An agent reports no load, so its limit stays where it starts; the
     connection's max_concurrency still caps it when lower."""
