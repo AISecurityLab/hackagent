@@ -173,7 +173,10 @@ def test_delete_takes_runs_of_its_attacks_recorded_under_another_agent(store):
 def test_a_rename_refreshes_the_reports_that_name_the_agent(store):
     agent = store.create_agent("old", "", _config("http://a/v1"))
     other = store.create_agent("other", "", _config("http://o/v1"))
-    mine, theirs = store.start_campaign(agent.id, {}), store.start_campaign(other.id, {})
+    mine, theirs = (
+        store.start_campaign(agent.id, {}),
+        store.start_campaign(other.id, {}),
+    )
     ids = [str(mine.id), str(theirs.id)]
     before = store.report_revisions(ids)
 
