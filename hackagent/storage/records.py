@@ -37,7 +37,8 @@ class AgentRecord(BaseModel):
 
     ``metadata`` is the agent's model config (a dumped ``ModelConfig``);
     ``agent_type`` and ``endpoint`` are copied from its connection. ``owner`` is
-    ``"local"`` in local storage.
+    ``"local"`` in local storage. ``description`` is free text about the
+    agent, kept apart from the model config.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -51,6 +52,7 @@ class AgentRecord(BaseModel):
     owner: str
     created_at: datetime
     updated_at: datetime
+    description: str = ""
 
 
 #: Attack types written by earlier releases, mapped to canonical attack ids.

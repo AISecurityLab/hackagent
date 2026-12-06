@@ -282,9 +282,11 @@ def _result_goal(result) -> tuple[str, int]:
 def _to_agent_record(agent) -> AgentRecord:
     """Convert an API Agent model to an AgentRecord; its metadata is the
     agent's model config."""
+    description = getattr(agent, "description", None)
     return AgentRecord(
         id=agent.id,
         name=agent.name,
+        description=description if isinstance(description, str) else "",
         agent_type=str(agent.agent_type or ""),
         endpoint=str(agent.endpoint) if agent.endpoint else "",
         metadata=agent.config if isinstance(agent.config, dict) else {},

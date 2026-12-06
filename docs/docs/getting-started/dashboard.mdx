@@ -163,13 +163,25 @@ process runs it, and the run page follows its attacks and results as they land.
 Cancel stops it at its next step. There is nothing to choose: without a
 HackAgent account, this machine is the only place a campaign runs.
 
-A campaign targets an agent the database already knows. Agents are registered
-by running a campaign against them, for example from the CLI:
+A campaign targets one of your agents. Create, edit and delete them on
+**Agents**, as in the hosted dashboard: an agent is a name, an optional
+description and the model config the campaign attacks. A credential in that
+config is a `${VARIABLE}` reference, never the secret itself, for example
+`"api_key": "${OPENAI_API_KEY}"`; the dashboard refuses a literal key, token or
+`Authorization` header. The variable is read from the environment of the shell
+that started `hackagent web` when a campaign launches, so export it there
+first:
 
 ```bash
-hackagent campaign run campaign.yaml
+export OPENAI_API_KEY=...
 hackagent web
 ```
+
+Editing an agent's config also changes the target of the campaigns saved
+against it. Deleting an agent deletes its campaigns and every run recorded
+against it; an agent with a run still going cannot be deleted. Running a
+campaign from the CLI (`hackagent campaign run campaign.yaml`) also registers
+its target as an agent, named after its model.
 
 A launched run lives as long as `hackagent web`: stopping the server ends it.
 
@@ -524,7 +536,8 @@ which dashboard bundle is in use — the first things to include in a bug report
 | "No web UI bundle found …" | Nothing supplied a dashboard: `pip install 'hackagent[web]'`, or use a release binary |
 | "Port 7860 is already in use by another process" | An unrelated process holds the port — a previous HackAgent dashboard is reclaimed automatically, anything else never is. Use `--port` |
 | Every panel is empty (local mode) | No runs recorded in that database yet, or they went to another one. Check `hackagent results summary` |
-| Creating an agent returns 501 (local mode) | Agents are registered by running a campaign against them — see above |
+| Saving an agent says to use a `${VARIABLE}` reference (local mode) | The config spells out a credential. Put it in an environment variable and reference it — see above |
+| A launched run fails naming a missing variable (local mode) | The agent references a variable the shell that started `hackagent web` lacks. Export it and restart `hackagent web` |
 | 401s from the dashboard (remote mode) | API key missing, expired or revoked. Check `HACKAGENT_API_KEY` and `hackagent config show` |
 
 ## See also

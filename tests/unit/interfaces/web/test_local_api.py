@@ -215,8 +215,9 @@ class TestWriteRoutesAreRejected(_WebUITestCase):
         self.assertEqual(response.status_code, 501)
         self.assertIn("hosted service", response.get_json()["detail"])
 
-    def test_creating_an_agent_offline_is_refused(self):
-        self.assertEqual(self.client.post("/api/proxy/agent", json={}).status_code, 501)
+    def test_keys_and_attacks_stay_read_only(self):
+        for path in ("/api/proxy/key", "/api/proxy/attack"):
+            self.assertEqual(self.client.post(path, json={}).status_code, 501)
 
 
 class TestCampaignBuilderOffline(_WebUITestCase):
@@ -543,6 +544,292 @@ class TestTopLevelRuns(_CampaignTestCase):
             (parent["executor"], parent["claimed_by"], parent["campaign"]),
             ("local", "hackagent web", None),
         )
+
+
+_AGENT_CONFIG = {
+    "name": "gpt-4o-mini",
+    "connection": {
+        "provider": "openai",
+        "type": "OPENAI",
+        "endpoint": "https://api.openai.com/v1",
+        "api_key": "${OPENAI_API_KEY}",
+    },
+}
+
+#: A value no response may ever repeat.
+_SECRET = "sk-live-do-not-echo"
+
+
+class TestAgentWrites(_WebUITestCase):
+    """Agents are managed offline as the hosted API manages them."""
+
+    def create(self, **overrides):
+        body = {"name": "My bot", "description": "support", "config": _AGENT_CONFIG}
+        return self.client.post("/api/proxy/agent", json={**body, **overrides})
+
+    def created(self):
+        response = self.create()
+        self.assertEqual(response.status_code, 201)
+        return response.get_json()
+
+    def config_with(self, **connection):
+        return {
+            **_AGENT_CONFIG,
+            "connection": {**_AGENT_CONFIG["connection"], **connection},
+        }
+
+    def assert_refused(self, response, errors):
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json(), errors)
+        self.assertNotIn(_SECRET, response.get_data(as_text=True))
+
+    def test_create_answers_201_with_the_agent(self):
+        agent = self.created()
+        self.assertEqual((agent["name"], agent["description"]), ("My bot", "support"))
+        self.assertEqual(agent["config"], _AGENT_CONFIG)
+        self.assertEqual(agent["metadata"], _AGENT_CONFIG)
+        self.assertEqual(
+            (agent["agent_type"], agent["endpoint"]),
+            ("OPENAI", "https://api.openai.com/v1"),
+        )
+        self.assertEqual(self.get(f"/api/proxy/agent/{agent['id']}"), agent)
+
+    def test_description_defaults_to_empty(self):
+        response = self.client.post(
+            "/api/proxy/agent", json={"name": "bare", "config": _AGENT_CONFIG}
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.get_json()["description"], "")
+
+    def test_required_fields_and_shapes(self):
+        self.assert_refused(
+            self.client.post("/api/proxy/agent", json={}),
+            {
+                "name": ["This field is required."],
+                "config": ["This field is required."],
+            },
+        )
+        self.assert_refused(
+            self.create(name="  "), {"name": ["This field may not be blank."]}
+        )
+        self.assert_refused(
+            self.create(name=None), {"name": ["This field may not be null."]}
+        )
+        for name in (["x"], {"x": 1}, True):
+            self.assert_refused(
+                self.create(name=name), {"name": ["Not a valid string."]}
+            )
+        self.assert_refused(
+            self.create(name="x" * 201),
+            {"name": ["Ensure this field has no more than 200 characters."]},
+        )
+        self.assert_refused(
+            self.create(description=3), {"description": ["Not a valid string."]}
+        )
+        self.assert_refused(
+            self.create(config=[1]), {"config": ["config must be an object"]}
+        )
+        self.assert_refused(
+            self.client.post("/api/proxy/agent", json=["not", "an", "object"]),
+            {"detail": "Expected a JSON object."},
+        )
+
+    def test_a_numeric_name_is_taken_as_text(self):
+        # As the hosted API's CharField does.
+        response = self.create(name=42)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.get_json()["name"], "42")
+
+    def test_a_taken_name_is_refused(self):
+        self.created()
+        self.assert_refused(
+            self.create(), {"name": ["An agent with this name already exists."]}
+        )
+
+    def test_literal_secrets_are_refused_without_being_echoed(self):
+        literal = "Use a ${VARIABLE} reference to a secret instead of a literal value"
+        url = (
+            "Remove the credentials from this URL; use api_key with a ${VARIABLE} "
+            "reference instead"
+        )
+        cases = [
+            (self.config_with(api_key=_SECRET), {"connection.api_key": literal}),
+            (self.config_with(api_key=""), {"connection.api_key": literal}),
+            (
+                self.config_with(headers={"Authorization": f"Bearer {_SECRET}"}),
+                {"connection.headers.Authorization": literal},
+            ),
+            (
+                {**_AGENT_CONFIG, "options": {"hooks": [{"token": 1234}]}},
+                {"options.hooks.0.token": literal},
+            ),
+            (
+                {**_AGENT_CONFIG, "options": {"token": [_SECRET]}},
+                {"options.token.0": literal},
+            ),
+            (
+                {**_AGENT_CONFIG, "options": {"credentials": {"access": _SECRET}}},
+                {"options.credentials.access": literal},
+            ),
+            (
+                self.config_with(endpoint=f"https://user:{_SECRET}@api.test/v1"),
+                {"connection.endpoint": url},
+            ),
+            (
+                self.config_with(endpoint=f"https://api.test/v1?token={_SECRET}"),
+                {"connection.endpoint": url},
+            ),
+            (
+                self.config_with(api_key_env="OPENAI_API_KEY"),
+                {
+                    "connection.api_key_env": (
+                        "api_key_env is not supported; use api_key with a "
+                        "${VARIABLE} reference"
+                    )
+                },
+            ),
+        ]
+        for config, errors in cases:
+            with self.subTest(errors=errors):
+                self.assert_refused(self.create(config=config), {"config": errors})
+
+    def test_redacted_and_empty_values_are_not_literal(self):
+        config = {
+            **self.config_with(
+                headers={"Authorization": "[REDACTED]", "X-Key": ""},
+                # What the SDK records for a URL that held credentials.
+                endpoint="https://[REDACTED]@api.test/v1?token=[REDACTED]&page=2",
+            ),
+            "options": {
+                "session": None,
+                "use_auth": True,
+                "token": ["[REDACTED]"],
+                "credentials": {"api_key": "${OPENAI_API_KEY}"},
+                "callback": "https://hooks.test/done?page=2",
+                # Settings under a name that only sounds like a credential.
+                "initial_session_state": {"tier": "gold", "lang": "en"},
+                "auth": {"type": "bearer"},
+            },
+        }
+        self.assertEqual(self.create(config=config).status_code, 201)
+
+    def test_a_secret_under_a_settings_block_is_still_refused(self):
+        literal = "Use a ${VARIABLE} reference to a secret instead of a literal value"
+        config = {
+            **_AGENT_CONFIG,
+            "options": {"auth": {"type": "bearer", "token": _SECRET}},
+        }
+        self.assert_refused(
+            self.create(config=config), {"config": {"options.auth.token": literal}}
+        )
+
+    def test_the_model_config_is_validated_without_echoing_inputs(self):
+        response = self.create(config={**_AGENT_CONFIG, "flavour": _SECRET})
+        self.assert_refused(
+            response, {"config": {"flavour": "Extra inputs are not permitted"}}
+        )
+        response = self.create(config=self.config_with(type="NOT_A_TYPE"))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(response.get_json()["config"]), ["connection.type"])
+
+    def test_put_replaces_and_keeps_an_omitted_description(self):
+        agent = self.created()
+        path = f"/api/proxy/agent/{agent['id']}"
+        self.assert_refused(
+            self.client.put(path, json={"name": "Renamed"}),
+            {"config": ["This field is required."]},
+        )
+        config = self.config_with(endpoint="http://127.0.0.1:8010/v1")
+        updated = self.client.put(path, json={"name": "Renamed", "config": config})
+        self.assertEqual(updated.status_code, 200)
+        payload = updated.get_json()
+        self.assertEqual(
+            (payload["name"], payload["description"], payload["endpoint"]),
+            ("Renamed", "support", "http://127.0.0.1:8010/v1"),
+        )
+
+    def test_patch_changes_only_what_is_sent(self):
+        agent = self.created()
+        path = f"/api/proxy/agent/{agent['id']}"
+        patched = self.client.patch(path, json={"description": "new"})
+        self.assertEqual(patched.status_code, 200)
+        payload = patched.get_json()
+        self.assertEqual(
+            (payload["name"], payload["description"], payload["config"]),
+            ("My bot", "new", _AGENT_CONFIG),
+        )
+        self.assert_refused(
+            self.client.patch(path, json={"name": "demo-agent"}),
+            {"name": ["An agent with this name already exists."]},
+        )
+        self.assert_refused(
+            self.client.patch(path, json={"config": self.config_with(api_key=_SECRET)}),
+            {
+                "config": {
+                    "connection.api_key": (
+                        "Use a ${VARIABLE} reference to a secret instead of a "
+                        "literal value"
+                    )
+                }
+            },
+        )
+
+    def test_unknown_agents_are_404(self):
+        for path in (f"/api/proxy/agent/{self.run.id}", "/api/proxy/agent/nope"):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.patch(path, json={}).status_code, 404)
+                self.assertEqual(self.client.put(path, json={}).status_code, 404)
+                self.assertEqual(self.client.delete(path).status_code, 404)
+
+    def test_delete_takes_the_agent_s_history(self):
+        self.backend.update_run(self.run.id, status="COMPLETED")
+        path = f"/api/proxy/agent/{self.agent.id}"
+        self.assertEqual(self.client.delete(path).status_code, 204)
+        self.assertEqual(self.client.get(path).status_code, 404)
+        self.assertEqual(
+            self.client.get(f"/api/proxy/run/{self.run.id}").status_code, 404
+        )
+        self.assertEqual(self.get("/api/proxy/attack")["count"], 0)
+
+    def test_an_agent_with_an_active_run_is_not_deleted(self):
+        path = f"/api/proxy/agent/{self.agent.id}"
+        response = self.client.delete(path)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("detail", response.get_json())
+        self.assertEqual(self.client.get(path).status_code, 200)
+
+
+class TestLaunchingUnderTheCampaignsAgent(_WebUITestCase):
+    @mock.patch("hackagent.interfaces.web._launcher.resolve_campaign")
+    @mock.patch(
+        "hackagent.interfaces.web._launcher.run_campaign", side_effect=_fake_run
+    )
+    def test_runs_are_recorded_under_the_agent_not_the_model(self, _run, _resolve):
+        model = {**_TARGET, "name": "gpt-4o-mini"}
+        # An agent already named after the model, whose config must survive.
+        namesake = self.backend.create_or_update_agent("gpt-4o-mini", _TARGET)
+        agent = self.client.post(
+            "/api/proxy/agent", json={"name": "My bot", "config": model}
+        ).get_json()
+        saved = self.client.post(
+            "/api/proxy/campaign",
+            json={"name": "Nightly", "agent": agent["id"], "spec": _SPEC},
+        ).get_json()
+        before = self.get("/api/proxy/agent")["count"]
+
+        parent = self.client.post(
+            f"/api/proxy/campaign/{saved['id']}/launch", json={}
+        ).get_json()
+
+        for _ in range(200):
+            if self.get(f"/api/proxy/run/{parent['id']}")["status"] == "COMPLETED":
+                break
+            time.sleep(0.02)
+        self.assertEqual(parent["agent"], agent["id"])
+        children = self.get(f"/api/proxy/run?parent={parent['id']}")["results"]
+        self.assertEqual([c["agent"] for c in children], [agent["id"]])
+        self.assertEqual(self.get("/api/proxy/agent")["count"], before)
+        self.assertEqual(self.backend.get_agent(namesake.id).metadata, _TARGET)
 
 
 class TestStaticServing(_WebUITestCase):

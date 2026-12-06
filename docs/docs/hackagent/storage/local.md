@@ -17,6 +17,14 @@ kept in `attempt_reviews`, append-only, and count in the tallies.
 Thread safety: a per-instance lock serialises access to the one connection,
 so goal-batch workers may write concurrently.
 
+## AgentNameTaken Objects
+
+```python
+class AgentNameTaken(ValueError)
+```
+
+Another agent already has this name; local agent names are unique.
+
 ## LocalBackend Objects
 
 ```python
@@ -99,13 +107,63 @@ Return the agent `agent_id`.
 
 - `RuntimeError` - When no such agent exists.
 
+#### create\_agent
+
+```python
+def create_agent(name: str, description: str,
+                 config: Dict[str, Any]) -> AgentRecord
+```
+
+Insert a new agent named `name`; `config` is stored as given.
+
+Unlike :meth:`create_or_update_agent`, an agent that already has the
+name is left alone.
+
+**Raises**:
+
+- `AgentNameTaken` - When another agent has the name.
+
+#### update\_agent
+
+```python
+def update_agent(agent_id: UUID,
+                 *,
+                 name: Optional[str] = None,
+                 description: Optional[str] = None,
+                 config: Optional[Dict[str, Any]] = None) -> AgentRecord
+```
+
+Change the fields given of the agent `agent_id`; `None` keeps one.
+
+A new config also becomes the target of the agent&#x27;s saved campaigns.
+Each campaign keeps a copy of its target so that a run which
+re-registers an agent of the same name cannot repoint it; an edit of
+the agent itself is the user saying what it is now, and a campaign
+that attacks it should launch against that.
+
+**Raises**:
+
+- `AgentNameTaken` - When another agent has the new name.
+- `RuntimeError` - When no such agent exists.
+
 #### delete\_agent
 
 ```python
 def delete_agent(agent_id: UUID) -> None
 ```
 
-Delete the agent row; a missing agent is not an error.
+Delete an agent with everything recorded against it.
+
+Its attacks, saved campaigns, campaign runs and attack runs go, with
+their results, traces, reviews and per-goal tallies; the attack runs
+include those of its attacks and campaign runs recorded under another
+agent. All of it happens in one transaction. A missing agent is not an
+error.
+
+**Raises**:
+
+- `ValueError` - When one of its campaign runs or attack runs has not
+  reached a final status.
 
 #### create\_attack
 
