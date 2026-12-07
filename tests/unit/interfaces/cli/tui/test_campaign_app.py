@@ -18,6 +18,8 @@ import yaml
 from textual.widgets import Button, Input, OptionList, Tree
 
 from hackagent.interfaces.cli.config import CLIConfig
+
+from .pilot_steps import until, walk_to
 from hackagent.interfaces.tui.app import HackAgentTUI
 from hackagent.interfaces.tui.views.campaign import CampaignBuilder
 from hackagent.interfaces.tui.views.campaign.draft import CampaignDraft
@@ -88,18 +90,8 @@ def _rendered(app) -> list[str]:
     ]
 
 
-async def _until(pilot, done, tries: int = 100) -> None:
-    """Pause until ``done()`` holds, or ``tries`` pauses have passed.
-
-    One ``pilot.pause()`` is not enough on a slow runner: it decides the app
-    is idle by watching the process clock, which on Windows moves in 15 ms
-    steps, so it can return before a screen has drawn or a message has
-    landed. The assertion after this says what was missing.
-    """
-    for _ in range(tries):
-        await pilot.pause()
-        if done():
-            return
+#: Waits for what a slow (Windows) runner has not drawn yet.
+_until = until
 
 
 def _logo_rows(app) -> list[str]:
@@ -317,16 +309,11 @@ class TestRemovingAttacks:
     }
 
     async def _builder(self, app, pilot) -> CampaignBuilder:
-        await pilot.pause()
+        await until(pilot, lambda: app.query(CampaignBuilder))
         return app.query_one(CampaignBuilder)
 
     async def _walk_to(self, builder, pilot, root) -> bool:
-        for _ in range(40):
-            if builder._node is not None and builder._node.root == root:
-                return True
-            await pilot.press("down")
-            await pilot.pause()
-        return False
+        return await walk_to(pilot, builder, root)
 
     @pytest.mark.asyncio
     async def test_delete_removes_the_selected_attack(self, cli_config):
@@ -545,14 +532,9 @@ class TestWelcomeDestinations:
         async with app.run_test(size=WIDE) as pilot:
             await self._choose(app, pilot, "example")
             app.screen.dismiss(examples_catalog.campaign_files()["ollama/h4rm3l-demo"])
-            await pilot.pause()
+            await until(pilot, lambda: app.query(CampaignBuilder))
             builder = app.query_one(CampaignBuilder)
-            for _ in range(15):
-                if builder._node is not None and builder._node.root == ("attacks", 0):
-                    break
-                await pilot.press("down")
-                await pilot.pause()
-            assert builder._node.root == ("attacks", 0)
+            assert await walk_to(pilot, builder, ("attacks", 0))
             await pilot.pause()
 
             spec, issues = builder.draft.validate()
@@ -797,14 +779,11 @@ class TestPanelsAreBoxed:
     async def _panel(self, app, pilot, root) -> CampaignBuilder:
         await pilot.pause()
         await pilot.press("enter", "enter")  # Campaign, then New
-        await pilot.pause()
+        await until(pilot, lambda: app.query(CampaignBuilder))
         builder = app.query_one(CampaignBuilder)
-        for _ in range(15):
-            if builder._node is not None and builder._node.root == root:
-                return builder
-            await pilot.press("down")
-            await pilot.pause()
-        raise AssertionError(f"never reached {root}")
+        if not await walk_to(pilot, builder, root):
+            raise AssertionError(f"never reached {root}")
+        return builder
 
     @staticmethod
     def _boxes(builder) -> dict[str, list[str]]:

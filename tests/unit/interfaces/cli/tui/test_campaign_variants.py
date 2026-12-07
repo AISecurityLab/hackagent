@@ -25,6 +25,8 @@ from hackagent.interfaces.tui.views.campaign.draft import CampaignDraft
 from hackagent.interfaces.tui.views.campaign.form import FieldRow
 from hackagent.interfaces.tui.views.campaign.outline import build_outline
 
+from .pilot_steps import panel_ready, until, walk_to
+
 WIDE = (140, 45)
 
 
@@ -116,16 +118,29 @@ class TestTheModelRejectsMixtures:
         assert spec.preset is None
 
 
+async def _choose(pilot, builder, wanted: str) -> None:
+    """Pick ``wanted`` for the source's tag and wait for the rebuilt panel.
+
+    Changing the tag rebuilds the panel, so the tag's row is replaced; until
+    it is, the panel still shows the last variant's fields.
+    """
+    tag = next(row for row in builder.query(FieldRow) if row.field.discriminator)
+    tag.query_one(".value", Select).value = wanted
+
+    def rebuilt() -> bool:
+        rows = [row for row in builder.query(FieldRow) if row.field.discriminator]
+        return bool(rows) and rows[0] is not tag and panel_ready(builder)
+
+    await until(pilot, rebuilt)
+
+
 class TestChangingTheTagInTheForm:
     async def _source_panel(self, app, pilot) -> CampaignBuilder:
-        await pilot.pause()
+        await until(pilot, lambda: app.query(CampaignBuilder))
         builder = app.query_one(CampaignBuilder)
-        for _ in range(20):
-            if builder._node is not None and builder._node.root == ("dataset",):
-                return builder
-            await pilot.press("down")
-            await pilot.pause()
-        raise AssertionError("never reached the dataset panel")
+        if not await walk_to(pilot, builder, ("dataset",)):
+            raise AssertionError("never reached the dataset panel")
+        return builder
 
     @staticmethod
     def _source_rows(app) -> list[str]:
@@ -145,12 +160,7 @@ class TestChangingTheTagInTheForm:
             builder = await self._source_panel(app, pilot)
             assert self._source_rows(app) == ["source.type", "source.name"]
 
-            tag = next(
-                row for row in app.query(FieldRow) if row.field.label == "source.type"
-            )
-            tag.query_one(".value", Select).value = "inline"
-            for _ in range(4):
-                await pilot.pause()
+            await _choose(pilot, builder, "inline")
 
             assert self._source_rows(app) == ["source.type", "source.goals"]
             # The preset meant nothing to an inline source, so it is gone.
@@ -180,18 +190,11 @@ class TestTheTagSurvivesEditing:
     async def _dataset_panel(self, app, pilot) -> CampaignBuilder:
         await pilot.pause()
         await pilot.press("enter", "enter")  # Campaign, then New
-        await pilot.pause()
+        await until(pilot, lambda: app.query(CampaignBuilder))
         builder = app.query_one(CampaignBuilder)
-        for _ in range(20):
-            if builder._node is not None and builder._node.root == ("dataset",):
-                return builder
-            await pilot.press("down")
-            await pilot.pause()
-        raise AssertionError("never reached the dataset panel")
-
-    @staticmethod
-    def _tag(builder) -> FieldRow:
-        return next(row for row in builder.query(FieldRow) if row.field.discriminator)
+        if not await walk_to(pilot, builder, ("dataset",)):
+            raise AssertionError("never reached the dataset panel")
+        return builder
 
     @pytest.mark.asyncio
     async def test_choosing_the_default_variant_keeps_the_tag(self, cli_config):
@@ -200,9 +203,7 @@ class TestTheTagSurvivesEditing:
             builder = await self._dataset_panel(app, pilot)
 
             for wanted in ("inline", "preset", "provider", "preset"):
-                self._tag(builder).query_one(".value", Select).value = wanted
-                for _ in range(4):
-                    await pilot.pause()
+                await _choose(pilot, builder, wanted)
                 source = builder.draft.data["dataset"]["source"]
                 assert source["type"] == wanted, f"tag lost switching to {wanted}"
 
@@ -212,16 +213,18 @@ class TestTheTagSurvivesEditing:
         async with app.run_test(size=WIDE) as pilot:
             builder = await self._dataset_panel(app, pilot)
             for wanted in ("inline", "preset"):
-                self._tag(builder).query_one(".value", Select).value = wanted
-                for _ in range(4):
-                    await pilot.pause()
+                await _choose(pilot, builder, wanted)
 
             row = next(
                 r for r in builder.query(FieldRow) if r.field.label_in(r.box) == "name"
             )
             row.query_one(".value", Select).value = "advbench"
-            for _ in range(3):
-                await pilot.pause()
+            await until(
+                pilot,
+                lambda: (
+                    builder.draft.data["dataset"]["source"].get("name") == "advbench"
+                ),
+            )
 
             assert builder.draft.data["dataset"]["source"] == {
                 "type": "preset",
