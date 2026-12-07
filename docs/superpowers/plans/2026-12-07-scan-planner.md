@@ -22,7 +22,7 @@
 - Authorization prompt (exact copy): `Only test systems you own or have written permission to test. Are you authorized to test {host}?` — asked for any target host that is not loopback (`localhost`, `127.0.0.0/8`, `::1`).
 - No-key error (exact copy): `Scanning plans the campaign with the HackAgent gateway, which needs an API key: export HACKAGENT_API_KEY=<key>`
 - The word "planner" never appears in CLI output shown to users; the spinner says `Planning the campaign…`.
-- Commits: author is the repo's configured user; no Claude/Claude Code mentions or trailers in messages or branch names. Branch: `feat/scan-planner`.
+- Commits: author is the repo's configured user; no AI-assistant attribution or trailers in commit messages or branch names. Branch: `feat/scan-planner`.
 
 ## Review Focus
 

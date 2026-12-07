@@ -123,7 +123,7 @@ Propose a checked campaign for a :class:`ScanRequest`.
 def web_target(url: str, **kwargs: Any) -> Dict[str, Any]
 ```
 
-Build the `("web", operational_config)` pair for a live-browser chatbot.
+Build the campaign `target` block for a live-browser chatbot.
 
 #### ensure\_graphviz
 
