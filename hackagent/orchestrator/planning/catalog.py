@@ -72,13 +72,68 @@ def build_attack_catalog(*, include_advanced: bool = False) -> List[Dict[str, An
     return catalog
 
 
-def _field_brief(item: SchemaField) -> Dict[str, Any]:
+def planner_catalog() -> Dict[str, Any]:
+    """Compact catalog shown to the planning model.
+
+    Attacks with their roles and tunable parameters, dataset presets and
+    the available scoring types.
+    """
+    from hackagent.attacks.techniques.registry import ATTACKS, get_attack_class
+    from hackagent.datasets.presets import list_presets
+    from hackagent.evaluation.judges import EVALUATOR_MAP
+
+    attacks: List[Dict[str, Any]] = []
+    for attack_id in sorted(ATTACKS):
+        meta = ATTACK_CATALOG.get(attack_id, {})
+        params = get_attack_class(attack_id).params_type
+        required = set(params.REQUIRED_ROLES)
+        roles = [
+            {"name": name, "kind": kind, "required": name in required}
+            for kind, names in (
+                ("chat", params.completion_roles()),
+                ("embedder", params.embedder_roles()),
+            )
+            for name in sorted(names)
+        ]
+        role_names = {role["name"] for role in roles}
+        parameters = [
+            {
+                k: v
+                for k, v in _field_brief(item, with_desc=False).items()
+                if v is not None
+            }
+            for item in schema_fields(attack_id)
+            if not item.advanced
+            and item.key not in role_names
+            and not item.key.endswith(_CREDENTIAL_SUFFIXES)
+            and item.key not in _SKIP_KEYS
+        ]
+        attacks.append(
+            {
+                "name": attack_id,
+                "label": meta.get("label", attack_id),
+                "description": meta.get("description", ""),
+                "roles": roles,
+                "parameters": parameters,
+            }
+        )
+    return {
+        "attacks": attacks,
+        "presets": [
+            {"name": name, "description": description}
+            for name, description in sorted(list_presets().items())
+        ],
+        "scoring_types": sorted(EVALUATOR_MAP),
+    }
+
+
+def _field_brief(item: SchemaField, *, with_desc: bool = True) -> Dict[str, Any]:
     brief: Dict[str, Any] = {
         "key": item.key,
         "type": _type_name(item),
         "default": item.default,
     }
-    if item.description:
+    if with_desc and item.description:
         brief["desc"] = item.description
     if item.min_value is not None:
         brief["min"] = item.min_value
@@ -150,4 +205,4 @@ def _type_name(field: Any) -> str:
     return str(getattr(raw, "value", raw)).lower()
 
 
-__all__ = ["SchemaField", "build_attack_catalog", "schema_fields"]
+__all__ = ["SchemaField", "build_attack_catalog", "planner_catalog", "schema_fields"]
