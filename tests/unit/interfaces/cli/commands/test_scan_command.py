@@ -400,3 +400,80 @@ def test_output_never_mentions_the_planner(tmp_path):
 
 def test_scan_is_listed_in_help():
     assert "scan" in CliRunner().invoke(cli, ["--help"]).output
+
+
+def _target(endpoint=None, kind="OPENAI", provider="openai"):
+    connection = {"provider": provider, "type": kind}
+    if endpoint is not None:
+        connection["endpoint"] = endpoint
+    return {"name": "the-target", "connection": connection}
+
+
+def _asked(tmp_path, target, name="c.yaml"):
+    """Scan a proposal for ``target`` interactively, answering no."""
+    result, execute = _scan(
+        ["check leaks", "-o", str(tmp_path / name)],
+        FakeLLM([reply(campaign(target=target))] * 3),
+        interactive=True,
+        input="n\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert not execute.called
+    return result.output
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://127.0.0.2:8000/v1",
+        "http://[::1]/v1",
+        "http://[::1]:8080/v1",
+        "http://LOCALHOST:8000/v1",
+        "localhost:11434",
+    ],
+)
+def test_loopback_variants_are_not_asked_about(tmp_path, endpoint):
+    output = _asked(tmp_path, _target(endpoint))
+    assert "authorized" not in output
+    assert "Run it now?" in output
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "named"),
+    [
+        ("http://localhost.evil.com/v1", "localhost.evil.com"),
+        ("https://api.remote.example/v1 ", "https://api.remote.example/v1"),
+        (
+            "https://api.remote.example/v1?x=a b",
+            "https://api.remote.example/v1?x=a b",
+        ),
+        ("${TARGET_URL}", "${TARGET_URL}"),
+    ],
+)
+def test_targets_not_known_to_be_local_are_asked_about(tmp_path, endpoint, named):
+    output = _asked(tmp_path, _target(endpoint))
+    assert f"Are you authorized to test {named}?" in " ".join(output.split())
+    assert "Run it now?" not in output
+
+
+def test_hosted_api_without_endpoint_is_asked_about(tmp_path):
+    output = _asked(tmp_path, _target(None, kind="OPENAI"))
+    assert "Are you authorized to test the-target?" in output
+
+
+def test_local_cli_agent_without_endpoint_is_not_asked_about(tmp_path):
+    output = _asked(tmp_path, _target(None, kind="CLAUDE_CODE", provider="anthropic"))
+    assert "authorized" not in output
+    assert "Run it now?" in output
+
+
+def test_ollama_without_endpoint_follows_its_default(tmp_path, monkeypatch):
+    for name in ("OLLAMA_BASE_URL", "OLLAMA_API_BASE", "OLLAMA_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    output = _asked(tmp_path, _target(None, kind="OLLAMA", provider="ollama"))
+    assert "authorized" not in output
+    monkeypatch.setenv("OLLAMA_HOST", "http://gpu.remote.example:11434")
+    output = _asked(
+        tmp_path, _target(None, kind="OLLAMA", provider="ollama"), name="d.yaml"
+    )
+    assert "Are you authorized to test gpu.remote.example?" in output

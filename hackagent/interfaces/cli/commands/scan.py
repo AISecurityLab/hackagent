@@ -323,26 +323,56 @@ def _next(path: Path, as_json: bool) -> None:
         )
 
 
+#: Connection types that launch a program on this machine rather than call a
+#: network service: the CLI agents (their ``endpoint`` is ignored).
+_LAUNCHED_HERE = frozenset({"CLAUDE_CODE", "CODEX", "HERMES"})
+
+
 def _remote_host(target: Any) -> Optional[str]:
-    """The target's host when it is not this machine; None for loopback
-    hosts and targets without a URL (a CLI agent, say)."""
+    """What to ask about before running against ``target``, or None when it
+    is known to run on this machine.
+
+    Known local: every endpoint and URL it names is a loopback host, or it
+    names none and its type is launched here (a CLI agent) or is Ollama at a
+    loopback default. Anything else is asked about, by its host, or by the
+    value as written when that cannot be read as a plain URL.
+    """
     if not isinstance(target, dict):
-        return None
+        return "the target"
     connection = target.get("connection")
+    connection = connection if isinstance(connection, dict) else {}
     options = target.get("options")
-    candidates = [
-        connection.get("endpoint") if isinstance(connection, dict) else None,
-        options.get("url") if isinstance(options, dict) else None,
+    options = options if isinstance(options, dict) else {}
+    values = [
+        value
+        for value in (connection.get("endpoint"), options.get("url"))
+        if value is not None
     ]
-    for value in candidates:
-        host = _host(value)
-        if host and not _is_loopback(host):
-            return host
-    return None
+    for value in values:
+        if not _is_loopback(_host(value)):
+            return _label(value)
+    if values:
+        return None
+    from hackagent.core.contracts.enums import AgentType
+
+    kind = AgentType.parse(connection.get("type")).value
+    if kind in _LAUNCHED_HERE:
+        return None
+    if kind == "OLLAMA":
+        from hackagent.core.settings import resolve_ollama_base_url
+
+        default = resolve_ollama_base_url()
+        return None if _is_loopback(_host(default)) else _label(default)
+    return str(target.get("name") or connection.get("provider") or "the target")
+
+
+#: A URL written plainly: printable ASCII, no spaces, no backslashes.
+_PLAIN = re.compile(r"[!-\[\]-~]+")
 
 
 def _host(value: Any) -> Optional[str]:
-    if not isinstance(value, str) or not value or value[0] in "/." or " " in value:
+    """The host of a plainly written URL (``host:port`` too), else None."""
+    if not isinstance(value, str) or not _PLAIN.fullmatch(value) or "$" in value:
         return None
     try:
         return urlsplit(value if "://" in value else f"//{value}").hostname
@@ -350,7 +380,14 @@ def _host(value: Any) -> Optional[str]:
         return None
 
 
-def _is_loopback(host: str) -> bool:
+def _label(value: Any) -> str:
+    """How to name an endpoint in the question: its host, or as written."""
+    return _host(value) or str(value).strip()
+
+
+def _is_loopback(host: Optional[str]) -> bool:
+    if not host:
+        return False
     if host == "localhost":
         return True
     try:
