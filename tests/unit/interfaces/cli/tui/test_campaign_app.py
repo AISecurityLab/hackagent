@@ -783,8 +783,6 @@ class TestPanelsAreBoxed:
         builder = app.query_one(CampaignBuilder)
         if not await walk_to(pilot, builder, root):
             raise AssertionError(f"never reached {root}")
-        # The panel is mounted after the builder has switched to it.
-        await until(pilot, lambda: builder.query(".box"))
         return builder
 
     @staticmethod
