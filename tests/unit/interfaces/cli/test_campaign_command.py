@@ -18,7 +18,7 @@ import yaml
 from click.testing import CliRunner
 
 from hackagent.interfaces.cli.main import cli
-from hackagent.interfaces.cli.commands.campaign import campaign
+from hackagent.interfaces.cli.commands.campaign import campaign, execute_campaign
 from hackagent.orchestrator.campaign import CampaignResult, CampaignSpec
 
 MIN = {
@@ -332,3 +332,14 @@ def test_validate_says_what_to_fix_as_the_builder_does(tmp_path):
     expected.append(Text.from_markup(to_fix_markup(len(issues))).plain)
     assert " ".join(result.output.split()) == " ".join(" ".join(expected).split())
     assert "validation error" not in result.output
+
+
+def test_execute_campaign_runs_a_prepared_spec(monkeypatch):
+    spec = CampaignSpec.model_validate(MIN | {"execution": {"dry_run": True}})
+    with patch(
+        "hackagent.orchestrator.campaign.run_campaign",
+        return_value=CampaignResult(campaign_name="demo", run_id="r1", dry_run=True),
+    ) as run:
+        with pytest.raises(SystemExit) as exit_:
+            execute_campaign(spec, spec.model_dump(mode="json"), as_json=True)
+    assert exit_.value.code == 0 and run.called

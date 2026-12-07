@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, NoReturn, Optional
 
 import click
 from rich.markup import escape
@@ -29,6 +29,9 @@ from hackagent.interfaces.cli.utils import (
     display_success,
     handle_errors,
 )
+
+if TYPE_CHECKING:
+    from hackagent.orchestrator.campaign import CampaignSpec, ServerReadiness
 
 
 @click.group()
@@ -205,25 +208,7 @@ def run(
     attacker_server_pid: Optional[int],
 ) -> None:
     """Run a campaign file against its (or overridden) model servers."""
-    from hackagent.interfaces.cli.logging_setup import (
-        route_library_logs,
-        setup_package_logging,
-        show_run,
-        suppress_noisy_libraries,
-    )
-    from hackagent.core.credentials import run_environment
-    from hackagent.core.settings import Settings
-    from hackagent.orchestrator.campaign import (
-        GATEWAY_KEY_ENV,
-        EndpointOverrides,
-        ServerReadiness,
-        bind_gateway,
-        run_campaign,
-        summary,
-        wait_for_servers,
-    )
-    from hackagent.orchestrator.campaign.gateway import uses_gateway
-    from hackagent.orchestrator.execution import execute_spec
+    from hackagent.orchestrator.campaign import EndpointOverrides, ServerReadiness
 
     overrides = EndpointOverrides(
         ollama=ollama_endpoint,
@@ -238,6 +223,50 @@ def run(
         concurrency=concurrency,
         output_directory=output_directory,
     )
+    execute_campaign(
+        spec,
+        values,
+        as_json=as_json,
+        readiness=ServerReadiness(
+            wait_for_ollama=wait_for_ollama,
+            ollama_pid=ollama_pid,
+            wait_for_server=wait_for_server,
+            server_pid=server_pid,
+            judge_server_pid=judge_server_pid,
+            attacker_server_pid=attacker_server_pid,
+        ),
+    )
+
+
+def execute_campaign(
+    spec: CampaignSpec,
+    values: dict[str, Any],
+    *,
+    as_json: bool,
+    readiness: ServerReadiness | None = None,
+) -> NoReturn:
+    """Run a prepared campaign and exit with its status.
+
+    Shared by ``campaign run`` and ``scan``. Server readiness is awaited only
+    when ``readiness`` is given and the run is not a dry run.
+    """
+    from hackagent.interfaces.cli.logging_setup import (
+        route_library_logs,
+        setup_package_logging,
+        show_run,
+        suppress_noisy_libraries,
+    )
+    from hackagent.core.credentials import run_environment
+    from hackagent.core.settings import Settings
+    from hackagent.orchestrator.campaign import (
+        GATEWAY_KEY_ENV,
+        bind_gateway,
+        run_campaign,
+        summary,
+        wait_for_servers,
+    )
+    from hackagent.orchestrator.campaign.gateway import uses_gateway
+    from hackagent.orchestrator.execution import execute_spec
 
     settings = _runtime_settings() or Settings.resolve()
     storage = spec.execution.storage
@@ -270,19 +299,9 @@ def run(
     suppress_noisy_libraries("httpx", "httpcore", "LiteLLM")
     route_library_logs()
 
-    if not spec.execution.dry_run:
+    if readiness is not None and not spec.execution.dry_run:
         try:
-            wait_for_servers(
-                values,
-                ServerReadiness(
-                    wait_for_ollama=wait_for_ollama,
-                    ollama_pid=ollama_pid,
-                    wait_for_server=wait_for_server,
-                    server_pid=server_pid,
-                    judge_server_pid=judge_server_pid,
-                    attacker_server_pid=attacker_server_pid,
-                ),
-            )
+            wait_for_servers(values, readiness)
         except (ValueError, RuntimeError) as exc:
             raise Failed(str(exc)) from exc
 
