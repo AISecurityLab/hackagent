@@ -310,6 +310,27 @@ class TestSavedCampaigns(_CampaignTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.get_json()["spec"], {"target": "set by the server"})
 
+    def test_concurrency_is_kept_and_other_execution_settings_refused(self):
+        # As the hosted API: the dashboard saves the concurrency it shows;
+        # where output and storage go stays the launch's choice.
+        concurrency = {"attack": 4, "target": 2, "judge": 3}
+        saved = self.save(spec={**_SPEC, "execution": {"concurrency": concurrency}})
+        self.assertEqual(saved.status_code, 201, saved.get_json())
+        self.assertEqual(
+            saved.get_json()["spec"]["execution"]["concurrency"], concurrency
+        )
+
+        refused = self.save(
+            spec={**_SPEC, "execution": {"concurrency": concurrency, "output": {}}}
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(
+            refused.get_json()["spec"], {"execution.output": "set by the server"}
+        )
+        not_an_object = self.save(spec={**_SPEC, "execution": 8})
+        self.assertEqual(not_an_object.status_code, 400)
+        self.assertIn("execution", not_an_object.get_json()["spec"])
+
     def test_an_unknown_agent_or_missing_name_is_refused(self):
         response = self.save(agent="00000000-0000-0000-0000-000000000000", name="")
         self.assertEqual(response.status_code, 400)
