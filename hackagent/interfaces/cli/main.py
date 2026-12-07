@@ -19,6 +19,7 @@ from hackagent.interfaces.cli.commands import (
     examples,
     results,
     run as run_cmd,
+    scan as scan_cmd,
     web as web_cmd,
 )
 from hackagent.interfaces.cli.commands import config
@@ -286,6 +287,7 @@ cli.add_command(datasets_cmd.datasets)
 cli.add_command(examples.examples)
 cli.add_command(results.results)
 cli.add_command(run_cmd.run)
+cli.add_command(scan_cmd.scan)
 cli.add_command(web_cmd.web)
 
 

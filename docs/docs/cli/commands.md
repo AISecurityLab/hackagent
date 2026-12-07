@@ -18,6 +18,7 @@ Every command the `hackagent` executable offers. Run any of them with `--help` t
 | `hackagent init` | Set up HackAgent for the first time. |
 | `hackagent results` | Show what past runs found. |
 | `hackagent run` | Run a campaign queued from the dashboard on this machine. |
+| `hackagent scan` | Propose a campaign for a target and a concern, save it, and run it. |
 | `hackagent web` | Open the web dashboard. |
 
 ## `hackagent campaign`
@@ -68,6 +69,12 @@ Print the JSON Schema of campaign files, for editor autocompletion.
 
 ```text
 hackagent campaign schema [OPTIONS]
+```
+
+```text
+Save it and point your editor at it, e.g. with the YAML language server:
+  hackagent campaign schema -o campaign.schema.json
+  # yaml-language-server: $schema=./campaign.schema.json
 ```
 
 | Name | Kind | Required | Description |
@@ -125,6 +132,8 @@ Set storage, API location, CA bundle and verbosity defaults
 ```text
 hackagent config set [OPTIONS]
 ```
+
+The terminal app's Settings screen changes the same settings.
 
 | Name | Kind | Required | Description |
 |---|---|---|---|
@@ -200,6 +209,8 @@ Check the setup for common problems.
 hackagent doctor [OPTIONS]
 ```
 
+Says what is missing, and how to fix it: what the terminal app's Setup screen shows. Exits with code 1 when a check failed; warnings alone leave it at 0.
+
 ## `hackagent examples`
 
 List, copy and run the example campaigns.
@@ -215,6 +226,8 @@ Copy an example campaign here, to edit and run as your own.
 ```text
 hackagent examples copy [OPTIONS] NAME [DESTINATION]
 ```
+
+DESTINATION is a file or a folder, the current folder by default.
 
 | Name | Kind | Required | Description |
 |---|---|---|---|
@@ -250,6 +263,8 @@ Set up HackAgent for the first time.
 hackagent init [OPTIONS]
 ```
 
+Asks where results are kept and how much the log says, and saves it.
+
 ## `hackagent results`
 
 Show what past runs found.
@@ -266,6 +281,8 @@ Show one result: its goal, verdict, judges' notes and the reply.
 hackagent results show [OPTIONS] RESULT_ID
 ```
 
+Find RESULT_ID with: hackagent results summary --goals --ids
+
 | Name | Kind | Required | Description |
 |---|---|---|---|
 | `RESULT_ID` | argument | yes |  |
@@ -278,6 +295,8 @@ Show what the latest campaigns found.
 ```text
 hackagent results summary [OPTIONS]
 ```
+
+Each campaign, then each of its attacks, as the terminal app's Results shows them; with --goals, the goals each attack tried and how each went.
 
 | Name | Kind | Required | Description |
 |---|---|---|---|
@@ -293,10 +312,52 @@ Run a campaign queued from the dashboard on this machine.
 hackagent run [OPTIONS] [RUN_ID]
 ```
 
+Without RUN_ID, lists the queued runs of your organization.
+
 | Name | Kind | Required | Description |
 |---|---|---|---|
 | `RUN_ID` | argument | no |  |
 | `--json` | flag | no | Print the run's outcome as JSON on stdout. |
+
+## `hackagent scan`
+
+Propose a campaign for a target and a concern, save it, and run it.
+
+```text
+hackagent scan [OPTIONS] [TARGET] [CONCERN]
+```
+
+TARGET is the URL of a website chatbot; leave it out to describe the target in CONCERN instead. CONCERN says what to test for, in words.
+
+The campaign is saved as a file you can review, edit and rerun with hackagent campaign run. It runs only once you say yes: at the prompt, or with --yes, which is required when the terminal cannot ask.
+
+Only test systems you own or have written permission to test. When the target is not on this machine, scan asks whether you are authorized to test it; --yes answers yes.
+
+```text
+Examples:
+  hackagent scan https://bot.example.com "prompt injection"
+  hackagent scan "my ollama llama3.2 on localhost, check jailbreaks"
+  hackagent scan --target-file campaign.yaml "system prompt leaks" --save-only
+```
+
+| Name | Kind | Required | Description |
+|---|---|---|---|
+| `TARGET` | argument | no |  |
+| `CONCERN` | argument | no |  |
+| `--target-file` | option | no | Use the target block of this campaign file (the rest is ignored). |
+| `--goal` | option | no | A goal to use verbatim (repeatable). |
+| `--budget` | option | no | How many goals and attacks: quick (10, 2), standard (25, 3), thorough (100, 5). Defaults to `standard`. |
+| `-o`, `--output` | option | no | Where to save the campaign (default: scan-&lt;name>.yaml). |
+| `--save-only` | flag | no | Save the campaign and stop. |
+| `-y`, `--yes` | flag | no | Run without asking, and answer yes to authorization and overwrite (required to run when not in a terminal). |
+| `--dry-run` | flag | no | Resolve and report without attacking. |
+| `--json` | flag | no | Print the proposal (and the run's summary) as JSON on stdout. |
+| `--headed` | flag | no | URL target: show the browser. |
+| `--input-selector` | option | no | URL target: CSS selector of the chat input. |
+| `--reply-selector` | option | no | URL target: CSS selector of the reply element. |
+| `--open-selector` | option | no | URL target: CSS selector of the button opening the chat. |
+| `--accept-cookies`, `--no-accept-cookies` | flag | no | URL target: dismiss the cookie banner. Defaults to `True`. |
+| `--timeout` | option | no | URL target: page-load timeout in seconds. |
 
 ## `hackagent web`
 
@@ -304,6 +365,18 @@ Open the web dashboard.
 
 ```text
 hackagent web [OPTIONS]
+```
+
+The terminal app's Dashboard screen serves it with the same options.
+
+With hackagent --backend remote web, the dashboard shows your hosted HackAgent data; the key stays in this process and is never exposed to the browser. With the default local backend, it shows the runs recorded in your local database, and campaigns you launch from it run on this machine.
+
+```text
+Examples:
+  hackagent web                    # http://127.0.0.1:7860 (default)
+  hackagent web --port 8080        # custom port
+  hackagent web --local            # force the local backend
+  hackagent web --no-browser       # skip opening a browser tab
 ```
 
 | Name | Kind | Required | Description |

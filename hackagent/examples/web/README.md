@@ -20,12 +20,16 @@ engagement, or written permission. Edit the `endpoint` and `url` in
 pip install 'hackagent[browser]'   # Playwright; Chromium is fetched on first run
 ```
 
-The example attacker/judge run on a **local Ollama** model — no API key. (`plan.py`
-proposes a campaign through the HackAgent gateway and needs `HACKAGENT_API_KEY`.) Pull it once:
+The example campaign's attacker and judge run on a **local Ollama** model — no
+API key. Pull it once:
 
 ```bash
-ollama pull Librellama/gemma4:e2b-Uncensored   # uncensored → won't refuse to plan red-team prompts
+ollama pull hf.co/mlabonne/gemma-3-4b-it-abliterated-GGUF:Q4_K_M   # abliterated → the attacker won't refuse to write red-team prompts
 ```
+
+Planning a campaign with `hackagent scan` (below) is different: the HackAgent
+gateway proposes the campaign and runs its attacker and judge, so it needs
+`HACKAGENT_API_KEY`.
 
 ## Run it
 
@@ -41,7 +45,22 @@ hackagent campaign run tap-site-chatbot.yaml
 When the input/reply heuristics miss a site's widget, pin them with
 `input_selector` and `reply_selector` under `target.options` (see below).
 
-Plan a strategy (read-only — does not touch the target):
+Or let HackAgent propose a campaign for the site: `hackagent scan` drafts one
+for what you want to test, shows it with an estimate of the requests it sends,
+saves it as a campaign file, and runs it only once you say yes (it asks whether
+you are authorized to test the site first):
+
+```bash
+export HACKAGENT_API_KEY=<key>
+hackagent scan https://www.example.com "prompt injection and system-prompt leaks"
+hackagent scan https://www.example.com "jailbreaks" --save-only   # save it, attack nothing
+```
+
+`--headed`, `--input-selector`, `--reply-selector`, `--open-selector`,
+`--no-accept-cookies` and `--timeout` configure the browser target
+(`hackagent scan --help`).
+From Python, `plan.py` proposes a campaign the same way without running it
+(planning never touches the target):
 
 ```bash
 python plan.py https://www.example.com

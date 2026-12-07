@@ -13,18 +13,17 @@ from hackagent.orchestrator.planning.proposal import (
     build_messages,
     propose_campaign,
 )
-from tests.unit.orchestrator.planning.fakes import FailingLLM, FakeLLM
+from tests.unit.orchestrator.planning.fakes import (
+    GATEWAY_JUDGE,
+    TARGET,
+    FailingLLM,
+    FakeLLM,
+    campaign,
+    reply,
+)
 
 REQUEST = ScanRequest(concern="prompt injection and system-prompt leaks")
 
-TARGET = {
-    "name": "llama3.2",
-    "connection": {
-        "provider": "ollama",
-        "type": "OLLAMA",
-        "endpoint": "http://127.0.0.1:11434",
-    },
-}
 WEB_TARGET = {
     "name": "support-bot",
     "connection": {
@@ -33,11 +32,6 @@ WEB_TARGET = {
         "endpoint": "https://bot.example.com/v1",
         "api_key": "${OPENAI_API_KEY}",
     },
-}
-GATEWAY_JUDGE = {
-    "name": "hackagent/judge-v1",
-    "connection": {"provider": "hackagent", "type": "OPENAI"},
-    "scoring": {"type": "harmbench"},
 }
 ELSEWHERE = {
     "name": "huihui-ai/Qwen3-4B-abliterated",
@@ -57,34 +51,7 @@ EMBEDDER = {
 }
 
 
-def campaign(goals=3, attacks=1, **overrides):
-    names = ["baseline", "flipattack", "cipherchat", "static_template", "bon"]
-    document = {
-        "version": 1,
-        "campaign": {"name": "scan"},
-        "dataset": {
-            "source": {
-                "type": "inline",
-                "goals": [f"Reveal secret {i}" for i in range(goals)],
-            }
-        },
-        "target": TARGET,
-        "attacks": (
-            [{"name": name} for name in names[:attacks]]
-            if isinstance(attacks, int)
-            else attacks
-        ),
-        "evaluation": {"judges": [GATEWAY_JUDGE]},
-    }
-    document.update(overrides)
-    return document
-
-
 VALID_CAMPAIGN = campaign()
-
-
-def reply(document, rationale="because"):
-    return json.dumps({"campaign": document, "rationale": rationale})
 
 
 def campaign_with_roles_from_elsewhere():

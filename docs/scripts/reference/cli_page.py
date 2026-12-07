@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import click
 
-from .markup import escape_html, first_sentence, page, table
+from .markup import clean, escape_html, first_sentence, page, table
 
 
 def _summary(help_text: str | None) -> str:
@@ -20,6 +20,24 @@ def _summary(help_text: str | None) -> str:
         return ""
     paragraph = help_text.strip().split("\n\n", 1)[0]
     return first_sentence(paragraph)
+
+
+def _details(help_text: str | None) -> str:
+    """A command's help after its first paragraph, as Markdown.
+
+    Paragraphs Click keeps as written (those opened by ``\\b``) become code
+    blocks; the others are text.
+    """
+    if not help_text:
+        return ""
+    paragraphs = help_text.strip().split("\n\n")[1:]
+    blocks = []
+    for paragraph in (part.strip("\n") for part in paragraphs):
+        if paragraph.startswith("\b"):
+            blocks.append(f"```text\n{paragraph[1:].strip(chr(10)).rstrip()}\n```")
+        elif paragraph.strip():
+            blocks.append(" ".join(clean(paragraph).split()))
+    return "\n\n".join(blocks)
 
 
 def _usage(command: click.Command, path: list[str]) -> str:
@@ -74,6 +92,9 @@ def _describe(command: click.Command, path: list[str], depth: int) -> list[str]:
     if summary:
         body += [summary, ""]
     body += [f"```text\n{_usage(command, path)}\n```", ""]
+    details = _details(command.help)
+    if details:
+        body += [details, ""]
     options = _options(command)
     if options:
         body += [options, ""]
