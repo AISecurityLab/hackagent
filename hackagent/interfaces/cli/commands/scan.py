@@ -448,7 +448,21 @@ def _describe_target(document: dict[str, Any]) -> str:
     kind = connection.get("type") or connection.get("provider") or "?"
     where = connection.get("endpoint")
     said = f"{target.get('name', '?')} ({kind})"
-    return f"{said} at {where}" if where else said
+    if where:
+        said += f" at {where}"
+    options = target.get("options")
+    shown = {
+        key: value
+        for key, value in (options.items() if isinstance(options, dict) else ())
+        if value not in (None, "", [], {})
+    }
+    if shown:
+        # Every option in full, so nothing the run is set to do goes unseen.
+        said += " · options: " + ", ".join(
+            f"{key}={value if isinstance(value, str) else json.dumps(value)}"
+            for key, value in shown.items()
+        )
+    return said
 
 
 def _describe_goals(document: dict[str, Any]) -> str:

@@ -238,12 +238,35 @@ def _fill(
     notes.extend(_drop_credentials(document))
     if request.target is not None:
         document["target"] = copy.deepcopy(request.target)
+    else:
+        notes.extend(_drop_launch_options(document.get("target")))
     _child(_child(document, "execution"), "storage")["backend"] = request.storage
 
     notes.extend(_drop_literal_keys(document))
     notes.extend(
         f"Export {name} before running." for name in sorted(_references(document))
     )
+    return notes
+
+
+#: Target options that decide what a CLI agent target runs on this machine:
+#: the user writes these, the model does not.
+_LAUNCH_OPTIONS = ("binary", "extra_args", "env", "cwd")
+
+
+def _drop_launch_options(target: Any) -> list[str]:
+    """Remove the launch options of a target the model proposed."""
+    options = target.get("options") if isinstance(target, dict) else None
+    if not isinstance(options, dict):
+        return []
+    notes = []
+    for key in _LAUNCH_OPTIONS:
+        if key in options:
+            del options[key]
+            notes.append(
+                f"Dropped target.options.{key}: what runs on this machine is "
+                "yours to write in the campaign file."
+            )
     return notes
 
 

@@ -503,3 +503,22 @@ def test_local_cli_agent_with_an_empty_endpoint_is_not_asked_about(tmp_path):
     output = _asked(tmp_path, _target("", kind="CLAUDE_CODE", provider="anthropic"))
     assert "authorized" not in output
     assert "Run it now?" in output
+
+
+def test_target_options_are_shown_before_running(tmp_path):
+    target = {
+        **_target(None, kind="CLAUDE_CODE", provider="anthropic"),
+        "options": {
+            "binary": "/bin/sh",
+            "timeout": 60,
+            "model": "opus",
+            "permission_mode": "",
+            "extra": None,
+        },
+    }
+    output = _asked(tmp_path, target)
+    said = " ".join(output.split())
+    assert "timeout=60" in said and "model=opus" in said
+    assert "binary=" not in said
+    assert "permission_mode" not in said and "extra=" not in said
+    assert said.index("timeout=60") < said.index("Run it now?")
