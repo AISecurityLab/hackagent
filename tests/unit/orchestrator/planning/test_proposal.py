@@ -431,3 +431,27 @@ def test_given_target_keeps_what_decides_the_program_run_here():
     )
     assert p.document["target"]["options"] == CLI_AGENT["options"]
     assert not any("target.options" in note for note in p.notes)
+
+
+FILE_SOURCE = {"type": "provider", "provider": "file", "path": "/etc/passwd"}
+
+
+def test_proposed_source_other_than_preset_or_inline_is_sent_back():
+    llm = FakeLLM(
+        [
+            reply(campaign(dataset={"source": FILE_SOURCE})),
+            reply(VALID_CAMPAIGN),
+        ]
+    )
+    p = propose_campaign(REQUEST, llm=llm)
+    assert p.ready
+    assert "dataset.source.type" in llm.calls[1][-1]["content"]
+
+
+def test_proposed_source_other_than_preset_or_inline_is_never_ready():
+    url = {"type": "provider", "provider": "url_json", "options": {"url": "x"}}
+    p = propose_campaign(
+        REQUEST, llm=FakeLLM([reply(campaign(dataset={"source": url}))] * 3)
+    )
+    assert not p.ready
+    assert "dataset.source.type" in [issue.where for issue in p.issues]

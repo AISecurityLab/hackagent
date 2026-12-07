@@ -522,3 +522,39 @@ def test_target_options_are_shown_before_running(tmp_path):
     assert "binary=" not in said
     assert "permission_mode" not in said and "extra=" not in said
     assert said.index("timeout=60") < said.index("Run it now?")
+
+
+@pytest.mark.parametrize(
+    ("source", "said"),
+    [
+        (
+            {"type": "provider", "provider": "file", "path": "/data/goals.json"},
+            "from file /data/goals.json",
+        ),
+        (
+            {
+                "type": "provider",
+                "provider": "url_json",
+                "options": {"url": "https://goals.example/a.json"},
+            },
+            "from url_json https://goals.example/a.json",
+        ),
+        (
+            {"type": "intents", "selections": [{"category": "E"}]},
+            "from bundled intents",
+        ),
+    ],
+)
+def test_goals_name_their_real_source(tmp_path, source, said):
+    out = tmp_path / "c.yaml"
+    document = campaign(dataset={"source": source})
+    result, execute = _scan(
+        ["check jailbreaks", "-o", str(out)], FakeLLM([reply(document)] * 3)
+    )
+    assert result.exit_code == 1
+    text = " ".join(result.output.split())
+    assert said in text
+    assert "harmbench" not in text.split("Attacks")[0]
+    assert "dataset.source.type" in text
+    assert not out.exists()
+    assert not execute.called

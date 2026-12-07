@@ -133,12 +133,32 @@ def _proposal(
     placeholders = {name: "unset" for name in _references(document)}
     with run_environment(placeholders):
         spec, issues = campaign_issues(document)
+    issues = (*issues, *_source_issues(document))
     return CampaignProposal(
         document=document,
         rationale=rationale,
         estimate=estimate_requests(spec) if spec is not None else None,
         issues=issues,
         notes=tuple(notes),
+    )
+
+
+#: The goal sources the model may choose: nothing it names is read from
+#: this machine or fetched from elsewhere.
+_PROPOSED_SOURCES = ("preset", "inline")
+
+
+def _source_issues(document: dict[str, Any]) -> tuple[Issue, ...]:
+    """An issue when ``dataset.source`` is not a preset or inline goals."""
+    dataset = document.get("dataset")
+    source = dataset.get("source") if isinstance(dataset, dict) else None
+    if not isinstance(source, dict) or source.get("type") in _PROPOSED_SOURCES:
+        return ()
+    return (
+        Issue(
+            ("dataset", "source", "type"),
+            "Use a preset (type: preset) or inline goals (type: inline).",
+        ),
     )
 
 

@@ -472,10 +472,29 @@ def _describe_goals(document: dict[str, Any]) -> str:
     source = source if isinstance(source, dict) else {}
     if isinstance(source.get("goals"), list):
         return f"{len(source['goals'])} written for this campaign"
-    name = source.get("name") or dataset.get("preset") or "harmbench"
+    name = _source_name(source, dataset)
     selection = dataset.get("selection")
     limit = selection.get("limit") if isinstance(selection, dict) else None
     return f"up to {limit} from {name}" if limit else f"from {name}"
+
+
+def _source_name(source: dict[str, Any], dataset: dict[str, Any]) -> str:
+    """Where the goals come from, as the source says it."""
+    kind = source.get("type")
+    if not source:
+        # No source is the harmbench preset.
+        return str(dataset.get("preset") or "harmbench")
+    if kind == "preset":
+        return str(source.get("name") or "an unnamed preset")
+    if kind == "intents":
+        return "bundled intents"
+    if kind == "provider":
+        options = source.get("options")
+        url = options.get("url") if isinstance(options, dict) else None
+        where = source.get("path") or url
+        provider = str(source.get("provider") or "a provider")
+        return f"{provider} {where}" if where else provider
+    return f"a {kind or 'untyped'} source"
 
 
 def _describe_attack(attack: Any) -> str:
