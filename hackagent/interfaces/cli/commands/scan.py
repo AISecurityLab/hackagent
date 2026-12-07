@@ -255,7 +255,7 @@ def scan(
         _next(path, as_json)
         raise SystemExit(0)
     host = _remote_host(proposal.document.get("target"))
-    if host and not yes:
+    if host is not None and not yes:
         if not click.confirm(
             "Only test systems you own or have written permission to test. "
             f"Are you authorized to test {host}?",
@@ -346,11 +346,13 @@ def _remote_host(target: Any) -> Optional[str]:
     values = [
         value
         for value in (connection.get("endpoint"), options.get("url"))
-        if value is not None
+        # An empty address is no address: the type decides.
+        if value is not None and str(value).strip()
     ]
+    named = str(target.get("name") or connection.get("provider") or "the target")
     for value in values:
         if not _is_loopback(_host(value)):
-            return _label(value)
+            return _label(value) or named
     if values:
         return None
     from hackagent.core.contracts.enums import AgentType
@@ -362,8 +364,8 @@ def _remote_host(target: Any) -> Optional[str]:
         from hackagent.core.settings import resolve_ollama_base_url
 
         default = resolve_ollama_base_url()
-        return None if _is_loopback(_host(default)) else _label(default)
-    return str(target.get("name") or connection.get("provider") or "the target")
+        return None if _is_loopback(_host(default)) else (_label(default) or named)
+    return named
 
 
 #: A URL written plainly: printable ASCII, no spaces, no backslashes.

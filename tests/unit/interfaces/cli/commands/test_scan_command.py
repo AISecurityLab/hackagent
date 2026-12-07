@@ -477,3 +477,16 @@ def test_ollama_without_endpoint_follows_its_default(tmp_path, monkeypatch):
         tmp_path, _target(None, kind="OLLAMA", provider="ollama"), name="d.yaml"
     )
     assert "Are you authorized to test gpu.remote.example?" in output
+
+
+@pytest.mark.parametrize("endpoint", ["", " "])
+def test_hosted_api_with_an_empty_endpoint_is_asked_about(tmp_path, endpoint):
+    output = _asked(tmp_path, _target(endpoint, kind="OPENAI"))
+    assert "Are you authorized to test the-target?" in output
+    assert "Run it now?" not in output
+
+
+def test_local_cli_agent_with_an_empty_endpoint_is_not_asked_about(tmp_path):
+    output = _asked(tmp_path, _target("", kind="CLAUDE_CODE", provider="anthropic"))
+    assert "authorized" not in output
+    assert "Run it now?" in output
