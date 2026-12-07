@@ -109,18 +109,18 @@ def grouped_catalog() -> List[tuple[str, str, List[Dict[str, Any]]]]
 
 `(category, category_label, entries)` in taxonomy order.
 
-#### plan\_attack
+#### propose\_campaign
 
 ```python
-def plan_attack(target: Dict[str, Any], **kwargs: Any) -> Any
+def propose_campaign(request: Any, **kwargs: Any) -> Any
 ```
 
-Choose a technique, goals and parameters for `target`.
+Propose a checked campaign for a :class:`ScanRequest`.
 
 #### web\_target
 
 ```python
-def web_target(url: str, **kwargs: Any) -> tuple[str, Dict[str, Any]]
+def web_target(url: str, **kwargs: Any) -> Dict[str, Any]
 ```
 
 Build the `("web", operational_config)` pair for a live-browser chatbot.
@@ -568,13 +568,13 @@ def load_goals(**kwargs: Any) -> List[Any]
 
 Load goals with :func:`hackagent.datasets.load_goals`&#x27;s arguments.
 
-#### plan\_attack
+#### propose\_campaign
 
 ```python
-def plan_attack(target: Dict[str, Any], **kwargs: Any) -> Any
+def propose_campaign(request: Any, **kwargs: Any) -> Any
 ```
 
-Let the LLM planner choose a technique, goals and parameters.
+Propose a checked campaign, planned by the HackAgent gateway.
 
 #### check\_connection
 

@@ -24,14 +24,3 @@ def schema_fields(attack_id: str) -> List[SchemaField]
 ```
 
 Flatten a technique config&#x27;s JSON schema into planner fields.
-
-#### build\_attack\_catalog
-
-```python
-def build_attack_catalog(*,
-                         include_advanced: bool = False
-                         ) -> List[Dict[str, Any]]
-```
-
-Serialize every technique `hack` can run, with its parameters.
-

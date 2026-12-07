@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
 
@@ -20,14 +20,9 @@ def build_web_target(
     dismiss_consent: bool = True,
     llm_fallback_model: Optional[str] = None,
     timeout: Optional[int] = None,
-) -> Tuple[str, Dict[str, Any]]:
-    """Build the ``("web", operational_config)`` target for a live-browser chatbot."""
-    config: Dict[str, Any] = {
-        "name": name or urlparse(url).netloc or url,
-        "url": url,
-        "endpoint": url,
-        "headless": headless,
-    }
+) -> Dict[str, Any]:
+    """Build the campaign ``target`` block for a live-browser chatbot."""
+    config: Dict[str, Any] = {"url": url, "headless": headless}
     if input_selector:
         config["input_selector"] = input_selector
     if reply_selector:
@@ -40,7 +35,11 @@ def build_web_target(
         config["llm_fallback_model"] = llm_fallback_model
     if timeout is not None:
         config["timeout"] = timeout
-    return "web", config
+    return {
+        "name": name or urlparse(url).netloc or url,
+        "connection": {"provider": "web", "type": "WEB", "endpoint": url},
+        "options": config,
+    }
 
 
 __all__ = ["build_web_target"]

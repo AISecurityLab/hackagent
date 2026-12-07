@@ -20,8 +20,8 @@ engagement, or written permission. Edit the `endpoint` and `url` in
 pip install 'hackagent[browser]'   # Playwright; Chromium is fetched on first run
 ```
 
-The planner and the example attacker/judge default to a **local Ollama** model —
-no API key. Pull it once:
+The example attacker/judge run on a **local Ollama** model — no API key. (`plan.py`
+proposes a campaign through the HackAgent gateway and needs `HACKAGENT_API_KEY`.) Pull it once:
 
 ```bash
 ollama pull Librellama/gemma4:e2b-Uncensored   # uncensored → won't refuse to plan red-team prompts

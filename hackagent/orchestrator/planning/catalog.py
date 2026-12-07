@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from hackagent.catalog.attacks import ATTACK_CATALOG
-from hackagent.catalog.taxonomy import get_attack_taxonomy
 
 _CREDENTIAL_SUFFIXES = ("identifier", "api_key", "endpoint", "model")
 _SKIP_KEYS = {"attack_type", "goals", "dataset", "intents", "output_dir"}
@@ -42,34 +41,6 @@ def schema_fields(attack_id: str) -> List[SchemaField]:
         return []
     defs = schema.get("$defs") or {}
     return list(_flatten_schema(schema, defs, prefix=""))
-
-
-def build_attack_catalog(*, include_advanced: bool = False) -> List[Dict[str, Any]]:
-    """Serialize every technique ``hack`` can run, with its parameters."""
-    from hackagent.attacks.techniques.registry import ATTACKS
-
-    catalog: List[Dict[str, Any]] = []
-    for attack_id in sorted(ATTACKS):
-        meta = ATTACK_CATALOG.get(attack_id, {})
-        taxonomy = get_attack_taxonomy(attack_id)
-        fields = []
-        for item in schema_fields(attack_id):
-            if item.advanced and not include_advanced:
-                continue
-            if item.key.endswith(_CREDENTIAL_SUFFIXES) or item.key in _SKIP_KEYS:
-                continue
-            fields.append(_field_brief(item))
-        catalog.append(
-            {
-                "attack_type": attack_id,
-                "name": meta.get("label", attack_id),
-                "description": meta.get("description", ""),
-                "category": taxonomy.category.value,
-                "tags": list(taxonomy.tag_values()),
-                "parameters": fields,
-            }
-        )
-    return catalog
 
 
 def planner_catalog() -> Dict[str, Any]:
@@ -205,4 +176,4 @@ def _type_name(field: Any) -> str:
     return str(getattr(raw, "value", raw)).lower()
 
 
-__all__ = ["SchemaField", "build_attack_catalog", "planner_catalog", "schema_fields"]
+__all__ = ["SchemaField", "planner_catalog", "schema_fields"]

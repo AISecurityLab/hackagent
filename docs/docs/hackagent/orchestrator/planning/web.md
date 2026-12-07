@@ -18,8 +18,8 @@ def build_web_target(
         launcher_selector: Optional[str] = None,
         dismiss_consent: bool = True,
         llm_fallback_model: Optional[str] = None,
-        timeout: Optional[int] = None) -> Tuple[str, Dict[str, Any]]
+        timeout: Optional[int] = None) -> Dict[str, Any]
 ```
 
-Build the `("web", operational_config)` target for a live-browser chatbot.
+Build the campaign `target` block for a live-browser chatbot.
 

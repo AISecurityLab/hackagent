@@ -326,15 +326,15 @@ def grouped_catalog() -> List[tuple[str, str, List[Dict[str, Any]]]]:
     return grouped
 
 
-def plan_attack(target: Dict[str, Any], **kwargs: Any) -> Any:
-    """Choose a technique, goals and parameters for ``target``."""
-    from hackagent.orchestrator.planning import plan_attack as _plan_attack
+def propose_campaign(request: Any, **kwargs: Any) -> Any:
+    """Propose a checked campaign for a :class:`ScanRequest`."""
+    from hackagent.orchestrator.planning import propose_campaign as _propose
 
-    return _plan_attack(target, **kwargs)
+    return _propose(request, **kwargs)
 
 
-def web_target(url: str, **kwargs: Any) -> tuple[str, Dict[str, Any]]:
-    """Build the ``("web", operational_config)`` pair for a live-browser chatbot."""
+def web_target(url: str, **kwargs: Any) -> Dict[str, Any]:
+    """Build the campaign ``target`` block for a live-browser chatbot."""
     from hackagent.orchestrator.planning import build_web_target
 
     return build_web_target(url, **kwargs)
@@ -348,7 +348,7 @@ def ensure_graphviz(*, allow_download: bool = False) -> Optional[str]:
 
 
 def __getattr__(name: str) -> Any:
-    if name in {"DEFAULT_PLANNER_MODEL", "PlannerError"}:
+    if name in {"PlannerError"}:
         from hackagent.orchestrator import planning
 
         value = getattr(planning, name)
@@ -801,9 +801,13 @@ class HackAgent:
         """Load goals with :func:`hackagent.datasets.load_goals`'s arguments."""
         return load_goals(**kwargs)
 
-    def plan_attack(self, target: Dict[str, Any], **kwargs: Any) -> Any:
-        """Let the LLM planner choose a technique, goals and parameters."""
-        return plan_attack(target, **kwargs)
+    def propose_campaign(self, request: Any, **kwargs: Any) -> Any:
+        """Propose a checked campaign, planned by the HackAgent gateway."""
+        if "llm" not in kwargs:
+            from hackagent.orchestrator.planning import GatewayPlannerLLM
+
+            kwargs["llm"] = GatewayPlannerLLM(self.settings)
+        return propose_campaign(request, **kwargs)
 
     def check_connection(self) -> int:
         """Probe the remote API. Local sessions return ``0``."""
@@ -860,10 +864,10 @@ __all__ = [
     "form_fields",
     "grouped_catalog",
     "load_goals",
-    "plan_attack",
     "preset",
     "presets",
     "primary_attacks",
     "primary_dataset",
+    "propose_campaign",
     "web_target",
 ]

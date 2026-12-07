@@ -72,7 +72,7 @@ const PAGE_REDIRECTS: Record<string, string> = {
   '/hackagent/attacks/_lib/objectives/base': '/attacks',
   '/hackagent/attacks/orchestrator': '/cli/campaign-files',
   '/hackagent/attacks/registry': '/attacks',
-  '/hackagent/router/discovery/scanner': '/hackagent/orchestrator/planning/planner',
+  '/hackagent/router/discovery/scanner': '/hackagent/orchestrator/planning/catalog',
   '/hackagent/agent': '/hackagent/client',
 };
 
@@ -88,7 +88,6 @@ const MOVED_API_PAGES: Record<string, string[]> = {
   '/hackagent/orchestrator/setup/registry': ['/hackagent/orchestrator/registry'],
   '/hackagent/orchestrator/results/mapping': ['/hackagent/orchestrator/mapping'],
   '/hackagent/orchestrator/results/persistence': ['/hackagent/orchestrator/persistence'],
-  '/hackagent/orchestrator/planning/planner': ['/hackagent/orchestrator/planning'],
   '/hackagent/tracking/goals/tracker': ['/hackagent/tracking/tracker'],
   '/hackagent/tracking/steps/tracker': ['/hackagent/tracking/step'],
   '/hackagent/tracking/steps/context': ['/hackagent/tracking/context'],
