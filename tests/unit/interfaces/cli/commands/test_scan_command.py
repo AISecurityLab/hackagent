@@ -162,7 +162,20 @@ def test_yes_runs_through_execute_campaign(tmp_path):
     spec, values = execute.call_args.args
     assert spec.campaign.name == "scan"
     assert values["target"]["name"] == TARGET["name"]
-    assert execute.call_args.kwargs == {"as_json": False}
+    assert execute.call_args.kwargs["as_json"] is False
+
+
+def test_run_waits_for_servers_like_campaign_run(tmp_path):
+    """The readiness check of ``campaign run`` (Ollama models pulled, served
+    models listed) runs for a scan too, with the same zero-wait defaults."""
+    from hackagent.orchestrator.campaign import ServerReadiness
+
+    out = tmp_path / "c.yaml"
+    result, execute = _scan(
+        ["check jailbreaks", "--yes", "-o", str(out)], FakeLLM([reply(campaign())])
+    )
+    assert result.exit_code == 0, result.output
+    assert execute.call_args.kwargs["readiness"] == ServerReadiness()
 
 
 def test_answering_yes_runs_it(tmp_path):
@@ -383,7 +396,7 @@ def test_json_with_yes_runs_with_json_summary(tmp_path):
     )
     assert result.exit_code == 0, result.output
     execute.assert_called_once()
-    assert execute.call_args.kwargs == {"as_json": True}
+    assert execute.call_args.kwargs["as_json"] is True
 
 
 def test_output_never_mentions_the_planner(tmp_path):

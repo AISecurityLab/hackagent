@@ -268,10 +268,12 @@ def scan(
         _next(path, as_json)
         raise SystemExit(0)
 
-    from hackagent.orchestrator.campaign import EndpointOverrides
+    from hackagent.orchestrator.campaign import EndpointOverrides, ServerReadiness
 
     spec, values = _prepare(str(path), EndpointOverrides(), dry_run=dry_run)
-    execute_campaign(spec, values, as_json=as_json)
+    # The same check as campaign run's defaults: no waiting, but the target's
+    # models must be served.
+    execute_campaign(spec, values, as_json=as_json, readiness=ServerReadiness())
 
 
 def _positionals(
