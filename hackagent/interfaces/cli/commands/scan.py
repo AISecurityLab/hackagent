@@ -210,6 +210,10 @@ def scan(
     else:
         target_block = None
 
+    # A named file that cannot be overwritten fails before any planning.
+    if output and Path(output).exists() and not (yes or interactive):
+        raise _exists(Path(output))
+
     settings = _runtime_settings() or Settings.resolve()
     request = ScanRequest(
         concern=concern,
@@ -241,10 +245,7 @@ def scan(
     path = Path(output) if output else Path(f"scan-{_slug(proposal.document)}.yaml")
     if path.exists() and not yes:
         if not (interactive and click.confirm(f"Overwrite {path}?", default=False)):
-            raise Failed(
-                f"{path} exists: pass -o FILE to save elsewhere, or --yes to "
-                "overwrite it."
-            )
+            raise _exists(path)
     _save(path, proposal.document, ctx.meta.get("scan.args", []))
     if as_json:
         _print_json(path, proposal)
@@ -301,6 +302,12 @@ def _target_of(path: Path) -> dict[str, Any]:
     if not isinstance(block, dict):
         raise Failed(f"{path} has no target block.")
     return block
+
+
+def _exists(path: Path) -> Failed:
+    return Failed(
+        f"{path} exists: pass -o FILE to save elsewhere, or --yes to overwrite it."
+    )
 
 
 def _slug(document: dict[str, Any]) -> str:

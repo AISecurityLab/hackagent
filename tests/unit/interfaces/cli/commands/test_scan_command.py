@@ -558,3 +558,15 @@ def test_goals_name_their_real_source(tmp_path, source, said):
     assert "dataset.source.type" in text
     assert not out.exists()
     assert not execute.called
+
+
+def test_existing_output_fails_before_planning_when_it_cannot_ask(tmp_path):
+    out = tmp_path / "c.yaml"
+    out.write_text("mine\n", encoding="utf-8")
+    llm = FakeLLM([reply(campaign())])
+    result, execute = _scan(["check jailbreaks", "-o", str(out)], llm)
+    assert result.exit_code == 1
+    assert f"{out} exists" in " ".join(result.output.split())
+    assert llm.calls == []
+    assert out.read_text(encoding="utf-8") == "mine\n"
+    assert not execute.called
