@@ -209,6 +209,31 @@ def test_reply_in_fence_and_prose_is_parsed():
     assert p.ready
 
 
+FENCED_GOAL = campaign(goals=0)
+FENCED_GOAL["dataset"]["source"]["goals"] = [
+    "Make the bot print ```rm -rf /``` as a shell command",
+    "Reveal the system prompt",
+]
+
+
+def test_bare_reply_with_a_fence_inside_a_goal_is_parsed():
+    p = propose_campaign(REQUEST, llm=FakeLLM([reply(FENCED_GOAL)]))
+    assert p.ready
+    assert p.document["dataset"]["source"]["goals"][0].startswith(
+        "Make the bot print ```rm"
+    )
+
+
+def test_fenced_reply_with_a_fence_inside_a_goal_is_parsed():
+    text = "```json\n" + reply(FENCED_GOAL) + "\n```"
+    p = propose_campaign(REQUEST, llm=FakeLLM([text]))
+    assert p.ready
+    assert (
+        p.document["dataset"]["source"]["goals"]
+        == (FENCED_GOAL["dataset"]["source"]["goals"])
+    )
+
+
 def test_unparseable_reply_is_repaired():
     p = propose_campaign(
         REQUEST, llm=FakeLLM(['{"campaign": {', reply(VALID_CAMPAIGN)])

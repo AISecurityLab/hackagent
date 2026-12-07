@@ -395,21 +395,28 @@ def _references(value: Any) -> set[str]:
     return set()
 
 
+#: A fence whose opening line (three backticks, optionally "json") and
+#: closing line hold nothing else, so backticks inside a string are no fence.
+_FENCE = re.compile(r"^```(?:json)?[ \t]*\n(.*?)\n```[ \t]*$", re.DOTALL | re.MULTILINE)
+
+
 def _extract_json(text: str) -> Optional[dict[str, Any]]:
     """The JSON object in ``text`` (bare, fenced, or within prose), or None."""
-    stripped = text.strip()
-    fence = re.search(r"```(?:json)?\s*(.*?)\s*```", stripped, re.DOTALL)
+    candidates = [text.strip()]
+    fence = _FENCE.search(text)
     if fence:
-        stripped = fence.group(1).strip()
-    try:
-        payload = json.loads(stripped)
-    except ValueError:
-        match = re.search(r"\{.*\}", stripped, re.DOTALL)
+        candidates.append(fence.group(1).strip())
+    braces = re.search(r"\{.*\}", text, re.DOTALL)
+    if braces:
+        candidates.append(braces.group(0))
+    for candidate in candidates:
         try:
-            payload = json.loads(match.group(0)) if match else None
+            payload = json.loads(candidate)
         except ValueError:
-            payload = None
-    return payload if isinstance(payload, dict) else None
+            continue
+        if isinstance(payload, dict):
+            return payload
+    return None
 
 
 # -- the prompt ----------------------------------------------------------------
