@@ -19,6 +19,7 @@ import json
 import re
 from dataclasses import dataclass
 from typing import Any, Literal, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from hackagent.core.credentials import (
     CredentialError,
@@ -31,6 +32,7 @@ from hackagent.orchestrator.campaign.gateway import (
     GATEWAY_JUDGE,
     GATEWAY_PROVIDER,
 )
+from hackagent.orchestrator.campaign.spec import _is_credential_name, redacted
 from hackagent.orchestrator.planning.catalog import planner_catalog
 from hackagent.orchestrator.planning.estimate import RequestEstimate, estimate_requests
 from hackagent.orchestrator.planning.llm import PlannerLLM
@@ -162,14 +164,15 @@ def _gateway_model(name: str) -> dict[str, Any]:
 
 
 def _with_gateway(model: Any, name: str) -> dict[str, Any]:
-    """``model`` on the gateway: its name and connection replaced, its
-    ``generation`` (and a judge's ``scoring``) kept."""
-    filled = _gateway_model(name)
-    if isinstance(model, dict):
-        for key in ("generation", "scoring"):
-            if key in model:
-                filled[key] = model[key]
-    return filled
+    """``model`` on the gateway: its name and connection replaced, its other
+    settings (``generation``, a judge's ``scoring``, a guardrail's
+    ``system_prompt``, a classifier's ``batch_size``, ...) kept."""
+    kept = (
+        {k: v for k, v in model.items() if k not in {"name", "connection"}}
+        if isinstance(model, dict)
+        else {}
+    )
+    return {**_gateway_model(name), **kept}
 
 
 def _child(parent: dict[str, Any], key: str) -> dict[str, Any]:
@@ -221,6 +224,18 @@ def _fill(
             {**_gateway_model(GATEWAY_JUDGE), "scoring": {"type": "harmbench"}}
         ]
 
+    guardrails = document.get("guardrails")
+    if isinstance(guardrails, dict):
+        for side in ("before", "after"):
+            if isinstance(guardrails.get(side), dict):
+                guardrails[side] = _with_gateway(guardrails[side], GATEWAY_JUDGE)
+    dataset = document.get("dataset")
+    if isinstance(dataset, dict) and isinstance(dataset.get("classifier"), dict):
+        dataset["classifier"] = _with_gateway(dataset["classifier"], GATEWAY_JUDGE)
+
+    # Credentials the model wrote go; the caller's own target keeps its
+    # headers and options (only a literal api_key is dropped from it).
+    notes.extend(_drop_credentials(document))
     if request.target is not None:
         document["target"] = copy.deepcopy(request.target)
     _child(_child(document, "execution"), "storage")["backend"] = request.storage
@@ -283,7 +298,7 @@ def _drop_literal_keys(value: Any, path: tuple[Any, ...] = ()) -> list[str]:
                     validate_file_credentials({key: child})
                 except CredentialError:
                     del value[key]
-                    where = ".".join(str(p) for p in (*path, key))
+                    where = _where((*path, key))
                     notes.append(
                         f"Dropped the API key written at {where}; give a "
                         "${VARIABLE} reference instead."
@@ -294,6 +309,75 @@ def _drop_literal_keys(value: Any, path: tuple[Any, ...] = ()) -> list[str]:
         for index, child in enumerate(value):
             notes.extend(_drop_literal_keys(child, (*path, index)))
     return notes
+
+
+_CREDENTIAL_MAPPINGS = {"headers", "options", "extra_body"}
+
+
+def _where(path: tuple[Any, ...]) -> str:
+    return ".".join(str(part) for part in path)
+
+
+def _drop_credentials(value: Any, path: tuple[Any, ...] = ()) -> list[str]:
+    """Remove credential-named entries of ``headers``, ``options`` and
+    ``extra_body``, and user info and credential-named query parameters of
+    URLs (``endpoint``, ``base_url``, ``url``)."""
+    notes = []
+    if isinstance(value, dict):
+        for key in list(value):
+            child, here = value[key], (*path, key)
+            if key in _CREDENTIAL_MAPPINGS and isinstance(child, dict):
+                notes.extend(_drop_named_credentials(child, here))
+            elif isinstance(child, str) and _is_url_key(key):
+                clean = _url_without_credentials(child)
+                if clean != child:
+                    value[key] = clean
+                    notes.append(
+                        f"Dropped the credential written in the URL at {_where(here)}."
+                    )
+            else:
+                notes.extend(_drop_credentials(child, here))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            notes.extend(_drop_credentials(child, (*path, index)))
+    return notes
+
+
+def _drop_named_credentials(
+    mapping: dict[str, Any], path: tuple[Any, ...]
+) -> list[str]:
+    notes = []
+    for key in list(mapping):
+        here = (*path, key)
+        if _is_credential_name(key):
+            del mapping[key]
+            notes.append(
+                f"Dropped the credential written at {_where(here)}; give a "
+                "${VARIABLE} reference in api_key instead."
+            )
+        elif isinstance(mapping[key], dict):
+            notes.extend(_drop_named_credentials(mapping[key], here))
+    return notes
+
+
+def _is_url_key(key: Any) -> bool:
+    name = str(key).lower()
+    return name.endswith("url") or name.endswith("endpoint")
+
+
+def _url_without_credentials(text: str) -> str:
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return text
+    if not (parts.scheme and parts.netloc):
+        return text
+    netloc = parts.netloc.rsplit("@", 1)[-1]
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    kept = [(name, item) for name, item in query if not _is_credential_name(name)]
+    if netloc == parts.netloc and len(kept) == len(query):
+        return text
+    return urlunsplit(parts._replace(netloc=netloc, query=urlencode(kept)))
 
 
 def _references(value: Any) -> set[str]:
@@ -379,11 +463,9 @@ def build_messages(
     max_goals, max_attacks = BUDGET_LIMITS[request.budget]
     parts = ["REQUEST", f"Concern: {request.concern}"]
     if request.target is not None:
-        target = copy.deepcopy(request.target)
-        _drop_literal_keys(target)
         parts.append(
-            "Target (used as given; copy it into the campaign): "
-            + json.dumps(target, separators=(",", ":"))
+            "Target (used as given, credentials masked; copy it into the "
+            "campaign): " + json.dumps(redacted(request.target), separators=(",", ":"))
         )
     if request.target_hint:
         parts.append(f"Target description: {request.target_hint}")

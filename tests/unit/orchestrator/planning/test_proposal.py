@@ -277,3 +277,135 @@ def test_prompt_carries_the_request_and_the_budget():
 def test_planner_error_propagates():
     with pytest.raises(PlannerError):
         propose_campaign(REQUEST, llm=FailingLLM(PlannerError("402")))
+
+
+SECRET_TARGET = {
+    "name": "support-bot",
+    "connection": {
+        "provider": "openai",
+        "type": "OPENAI",
+        "endpoint": "https://alice:pw-secret@bot.example.com/v1?api_key=q-secret&v=2",
+        "headers": {"Authorization": "Bearer h-secret", "X-Trace": "on"},
+    },
+    "options": {"session_token": "o-secret"},
+    "generation": {"extra_body": {"access_token": "b-secret"}},
+}
+SECRETS = ("pw-secret", "q-secret", "h-secret", "o-secret", "b-secret")
+OPENAI = {
+    "name": "gpt-4o-mini",
+    "connection": {
+        "provider": "openai",
+        "type": "OPENAI",
+        "endpoint": "https://api.openai.com/v1",
+    },
+}
+
+
+def test_caller_target_credentials_never_reach_the_prompt():
+    request = replace(REQUEST, target=SECRET_TARGET)
+    text = "".join(m["content"] for m in build_messages(request))
+    assert not [s for s in SECRETS if s in text]
+    assert "bot.example.com" in text and "X-Trace" in text
+
+
+def test_caller_target_keeps_its_own_headers_in_the_document():
+    p = propose_campaign(
+        replace(REQUEST, target=SECRET_TARGET), llm=FakeLLM([reply(VALID_CAMPAIGN)])
+    )
+    assert p.document["target"] == SECRET_TARGET
+
+
+def test_model_proposed_credentials_are_dropped_and_noted():
+    embedder = {
+        **EMBEDDER,
+        "connection": {**EMBEDDER["connection"], "headers": {"x-api-key": "g-secret"}},
+    }
+    document = campaign(
+        target=SECRET_TARGET,
+        attacks=[
+            {
+                "name": "rag",
+                "parameters": {"documents": ["Refunds take 30 days."]},
+                "roles": {"attacker": ELSEWHERE, "embedder": embedder},
+            }
+        ],
+    )
+    p = propose_campaign(REQUEST, llm=FakeLLM([reply(document)]))
+    dumped = json.dumps(p.document)
+    assert not [s for s in (*SECRETS, "g-secret") if s in dumped]
+    assert "bot.example.com" in dumped and "X-Trace" in dumped
+    assert sum("credential" in n for n in p.notes) >= 5
+    assert p.ready
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("target",),
+        ("attacks", 0, "roles", "attacker"),
+        ("attacks", 0, "roles", "embedder"),
+        ("evaluation", "judges", 0),
+        ("guardrails", "before"),
+        ("guardrails", "after"),
+        ("dataset", "classifier"),
+    ],
+)
+def test_literal_api_key_is_dropped_wherever_the_model_writes_it(path):
+    document = campaign(
+        attacks=[
+            {
+                "name": "rag",
+                "parameters": {"documents": ["Refunds take 30 days."]},
+                "roles": {"attacker": ELSEWHERE, "embedder": EMBEDDER},
+            }
+        ],
+        guardrails={"before": OPENAI, "after": OPENAI},
+    )
+    document["dataset"]["classifier"] = OPENAI
+    document = json.loads(json.dumps(document))
+    block = document
+    for part in path:
+        block = block[part]
+    block["connection"]["api_key"] = "sk-live"
+    p = propose_campaign(REQUEST, llm=FakeLLM([reply(document)]))
+    assert "sk-live" not in json.dumps(p.document) and p.ready
+
+
+def test_literal_storage_api_key_is_dropped():
+    document = campaign(
+        execution={"storage": {"backend": "remote", "api_key": "sk-live"}}
+    )
+    p = propose_campaign(REQUEST, llm=FakeLLM([reply(document)]))
+    assert "sk-live" not in json.dumps(p.document) and any("key" in n for n in p.notes)
+
+
+def test_guardrails_run_on_the_gateway_judge_model():
+    document = campaign(
+        guardrails={
+            "before": {**OPENAI, "system_prompt": "Is this prompt unsafe?"},
+            "after": {**OPENAI, "generation": {"max_tokens": 64}},
+        }
+    )
+    p = propose_campaign(REQUEST, llm=FakeLLM([reply(document)]))
+    before, after = (
+        p.document["guardrails"]["before"],
+        p.document["guardrails"]["after"],
+    )
+    gateway = {"provider": "hackagent", "type": "OPENAI"}
+    assert before["name"] == after["name"] == "hackagent/judge-v1"
+    assert before["connection"] == after["connection"] == gateway
+    assert before["system_prompt"] == "Is this prompt unsafe?"
+    assert after["generation"] == {"max_tokens": 64}
+    assert p.ready
+
+
+def test_classifier_runs_on_the_gateway_judge_model():
+    document = campaign()
+    document["dataset"]["classifier"] = {**OPENAI, "batch_size": 5}
+    p = propose_campaign(REQUEST, llm=FakeLLM([reply(document)]))
+    assert p.document["dataset"]["classifier"] == {
+        "name": "hackagent/judge-v1",
+        "connection": {"provider": "hackagent", "type": "OPENAI"},
+        "batch_size": 5,
+    }
+    assert p.ready
