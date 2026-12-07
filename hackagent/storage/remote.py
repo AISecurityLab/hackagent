@@ -33,6 +33,11 @@ from uuid import UUID
 from pydantic import AnyUrl
 
 from hackagent.storage._http.client import AuthenticatedClient
+from hackagent.storage._http.encoding import (
+    # Re-exported for the dashboard's proxy to the API, which sends bodies the
+    # same way: only this module may import ``_http``.
+    encode_request_bodies as encode_request_bodies,
+)
 from hackagent.storage._http.retry import RetryPolicy
 from hackagent.storage._http.api.agent import (
     agent_create,

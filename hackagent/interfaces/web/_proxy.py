@@ -15,7 +15,9 @@ each run it launched to ``on_launched`` to execute here.
 Everything else crosses unchanged, the campaign run report routes
 (``/run/summary``, ``/run/<id>/report``, ...) included: ``If-None-Match`` goes
 up, ``ETag``, ``Cache-Control`` and a ``304`` come back, so the dashboard's
-conditional polling works through this hop as it does against the API.
+conditional polling works through this hop as it does against the API. A
+JSON body goes up base64-encoded, as the SDK sends its own, so a firewall in
+front of the API does not refuse one that quotes an attack.
 
 Keeping the indirection matters for more than parity: the API key is read from
 the local CLI configuration and attached **here**, so it never reaches the
@@ -36,6 +38,7 @@ import httpx
 from flask import Blueprint, Response, request
 
 from hackagent.core.settings import tls_error_hint
+from hackagent.storage.remote import encode_request_bodies
 
 logger = logging.getLogger("hackagent.interfaces.web.proxy")
 
@@ -104,7 +107,9 @@ def create_proxy(
     """
     bp = Blueprint("remote_proxy", __name__)
     target = base_url.rstrip("/")
-    client = httpx.Client(timeout=timeout, follow_redirects=True, verify=verify)
+    client = encode_request_bodies(
+        httpx.Client(timeout=timeout, follow_redirects=True, verify=verify)
+    )
 
     @bp.route("/<path:subpath>", methods=_METHODS)
     def forward(subpath: str) -> Response:
