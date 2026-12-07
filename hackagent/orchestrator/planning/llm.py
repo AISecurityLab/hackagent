@@ -18,6 +18,8 @@ NO_API_KEY_MESSAGE = (
     "API key: export HACKAGENT_API_KEY=<key>"
 )
 
+_UNEXPECTED_RESPONSE = "The HackAgent gateway returned an unexpected response."
+
 
 class PlannerError(Exception):
     """Raised when the planner cannot produce a usable plan."""
@@ -73,11 +75,12 @@ class GatewayPlannerLLM:
         if response.status_code >= 400:
             raise PlannerError(_refusal_message(response))
         try:
-            return response.json()["choices"][0]["message"]["content"]
+            content = response.json()["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as exc:
-            raise PlannerError(
-                "The HackAgent gateway returned an unexpected response."
-            ) from exc
+            raise PlannerError(_UNEXPECTED_RESPONSE) from exc
+        if not isinstance(content, str):
+            raise PlannerError(_UNEXPECTED_RESPONSE)
+        return content
 
 
 def _refusal_message(response: httpx.Response) -> str:

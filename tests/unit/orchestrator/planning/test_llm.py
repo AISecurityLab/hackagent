@@ -77,3 +77,23 @@ def test_timeout_is_a_planner_error(gateway_with):
 
     with pytest.raises(PlannerError, match="did not answer"):
         gateway_with(handler).complete([{"role": "user", "content": "x"}])
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json={}),
+        httpx.Response(200, json={"choices": [{"message": {"content": None}}]}),
+    ],
+    ids=["non-json", "missing-choices", "null-content"],
+)
+def test_malformed_success_body_is_a_planner_error(gateway_with, response):
+    with pytest.raises(PlannerError, match="unexpected response"):
+        gateway_with(lambda r: response).complete([{"role": "user", "content": "x"}])
+
+
+def test_non_json_refusal_names_the_status(gateway_with):
+    llm = gateway_with(lambda r: httpx.Response(502, text="Bad Gateway"))
+    with pytest.raises(PlannerError, match="HTTP 502"):
+        llm.complete([{"role": "user", "content": "x"}])
