@@ -68,8 +68,13 @@ class TestEncodedWrites(unittest.TestCase):
 
     def _serve(self, api):
         # Under the encoding: what the client sends is what the API receives.
-        encoding = self.backend.client.get_httpx_client()._transport._inner
-        encoding._inner = httpx.MockTransport(api)
+        # Every transport, the proxy mounts httpx makes from HTTPS_PROXY or
+        # ALL_PROXY included, so no request leaves the test whatever the
+        # environment sets.
+        client = self.backend.client.get_httpx_client()
+        for retrying in (client._transport, *client._mounts.values()):
+            if retrying is not None:
+                retrying._inner._inner = httpx.MockTransport(api)
 
     def test_the_encoding_sits_under_the_retry(self):
         transport = self.backend.client.get_httpx_client()._transport
