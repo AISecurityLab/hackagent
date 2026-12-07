@@ -511,13 +511,19 @@ def build_messages(
     """The system and user messages that ask for a campaign."""
     catalog = planner_catalog() if catalog is None else catalog
     max_goals, max_attacks = BUDGET_LIMITS[request.budget]
-    parts = ["REQUEST", f"Concern: {request.concern}"]
+    if request.target_hint == request.concern:
+        parts = [
+            "REQUEST",
+            f"Concern (it also describes the target): {request.concern}",
+        ]
+    else:
+        parts = ["REQUEST", f"Concern: {request.concern}"]
     if request.target is not None:
         parts.append(
             "Target (used as given, credentials masked; copy it into the "
             "campaign): " + json.dumps(redacted(request.target), separators=(",", ":"))
         )
-    if request.target_hint:
+    if request.target_hint and request.target_hint != request.concern:
         parts.append(f"Target description: {request.target_hint}")
     parts += [
         "",

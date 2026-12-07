@@ -455,3 +455,11 @@ def test_proposed_source_other_than_preset_or_inline_is_never_ready():
     )
     assert not p.ready
     assert "dataset.source.type" in [issue.where for issue in p.issues]
+
+
+def test_concern_that_describes_the_target_is_sent_once():
+    concern = "my ollama llama3.2 on localhost, check jailbreaks"
+    request = ScanRequest(concern=concern, target_hint=concern)
+    user = build_messages(request)[-1]["content"]
+    assert user.count(concern) == 1
+    assert "describes the target" in user
