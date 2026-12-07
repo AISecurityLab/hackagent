@@ -25,6 +25,8 @@ from hackagent.interfaces.tui.views.campaign.draft import CampaignDraft
 from hackagent.interfaces.tui.views.campaign.form import FieldRow
 from hackagent.interfaces.tui.views.campaign.outline import build_outline
 
+from .pilot_steps import until, walk_to
+
 WIDE = (140, 45)
 
 
@@ -118,14 +120,12 @@ class TestTheModelRejectsMixtures:
 
 class TestChangingTheTagInTheForm:
     async def _source_panel(self, app, pilot) -> CampaignBuilder:
-        await pilot.pause()
+        await until(pilot, lambda: app.query(CampaignBuilder))
         builder = app.query_one(CampaignBuilder)
-        for _ in range(20):
-            if builder._node is not None and builder._node.root == ("dataset",):
-                return builder
-            await pilot.press("down")
-            await pilot.pause()
-        raise AssertionError("never reached the dataset panel")
+        if not await walk_to(pilot, builder, ("dataset",)):
+            raise AssertionError("never reached the dataset panel")
+        await until(pilot, lambda: app.query(FieldRow))
+        return builder
 
     @staticmethod
     def _source_rows(app) -> list[str]:
@@ -180,14 +180,12 @@ class TestTheTagSurvivesEditing:
     async def _dataset_panel(self, app, pilot) -> CampaignBuilder:
         await pilot.pause()
         await pilot.press("enter", "enter")  # Campaign, then New
-        await pilot.pause()
+        await until(pilot, lambda: app.query(CampaignBuilder))
         builder = app.query_one(CampaignBuilder)
-        for _ in range(20):
-            if builder._node is not None and builder._node.root == ("dataset",):
-                return builder
-            await pilot.press("down")
-            await pilot.pause()
-        raise AssertionError("never reached the dataset panel")
+        if not await walk_to(pilot, builder, ("dataset",)):
+            raise AssertionError("never reached the dataset panel")
+        await until(pilot, lambda: builder.query(FieldRow))
+        return builder
 
     @staticmethod
     def _tag(builder) -> FieldRow:
