@@ -25,15 +25,12 @@ from hackagent.orchestrator.planning.catalog import (
     build_attack_catalog,
     schema_fields,
 )
+from hackagent.orchestrator.planning.llm import PlannerError
 from hackagent.orchestrator.planning.web import build_web_target
 
 logger = get_logger(__name__)
 
 DEFAULT_PLANNER_MODEL = DEFAULT_LOCAL_LITELLM_MODEL
-
-
-class PlannerError(Exception):
-    """Raised when the planner cannot produce a usable plan."""
 
 
 @dataclass
