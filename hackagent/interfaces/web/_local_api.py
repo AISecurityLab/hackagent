@@ -100,7 +100,27 @@ ACTIVE_AGENT_RUN = (
 )
 
 #: Keys a saved campaign leaves to the launch: the target comes from the agent.
-_SERVER_KEYS = ("target", "execution")
+_SERVER_SET = "set by the server"
+
+
+def _server_key_errors(spec: Dict[str, Any]) -> Dict[str, str]:
+    """The sections a saved spec sets that the launch sets instead: the target,
+    and every ``execution`` setting but its concurrency (as the hosted API)."""
+    errors = {"target": _SERVER_SET} if "target" in spec else {}
+    if "execution" in spec:
+        execution = spec["execution"]
+        if not isinstance(execution, dict):
+            errors["execution"] = "execution must be an object with only concurrency"
+        else:
+            errors.update(
+                {
+                    f"execution.{key}": _SERVER_SET
+                    for key in execution
+                    if key != "concurrency"
+                }
+            )
+    return errors
+
 
 _CLOUD_UNAVAILABLE = {
     "code": "CLOUD_UNAVAILABLE",
@@ -582,10 +602,8 @@ def create_local_api(client) -> Blueprint:
         spec = body.get("spec")
         if not isinstance(spec, dict):
             errors["spec"] = {"spec": "spec must be an object"}
-        elif any(key in spec for key in _SERVER_KEYS):
-            errors["spec"] = {
-                key: "set by the server" for key in _SERVER_KEYS if key in spec
-            }
+        elif _server_key_errors(spec):
+            errors["spec"] = _server_key_errors(spec)
         elif agent is not None:
             # Validated as it will launch: the agent as target, the name filled
             # in. Metadata that is not an object is left for validation to report.

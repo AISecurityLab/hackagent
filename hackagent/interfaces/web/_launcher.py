@@ -68,11 +68,17 @@ class _RecordingStore:
 def launch_spec(campaign: Any, agent: Any, output_root: Path) -> Dict[str, Any]:
     """The full spec a saved campaign runs with: the target it was saved
     with (the agent's config, for a campaign saved before targets were
-    kept), local storage, and run files under ``output_root``."""
+    kept), its saved concurrency, local storage, and run files under
+    ``output_root``."""
+    saved = campaign.spec.get("execution")
+    concurrency = saved.get("concurrency") if isinstance(saved, dict) else None
+    execution: Dict[str, Any] = {"output": {"directory": str(output_root)}}
+    if concurrency is not None:
+        execution = {"concurrency": concurrency, **execution}
     spec = {
         **campaign.spec,
         "target": getattr(campaign, "target", None) or agent.metadata,
-        "execution": {"output": {"directory": str(output_root)}},
+        "execution": execution,
     }
     meta = dict(spec.get("campaign") or {})
     meta.setdefault("name", campaign.name)

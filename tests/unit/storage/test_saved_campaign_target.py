@@ -67,3 +67,18 @@ def test_a_campaign_without_a_kept_target_launches_against_its_agent(tmp_path):
     agent = SimpleNamespace(metadata=_config("http://a/v1"))
 
     assert _endpoint(launch_spec(campaign, agent, tmp_path)) == "http://a/v1"
+
+
+def test_a_saved_campaign_runs_with_its_concurrency_and_local_output(tmp_path):
+    agent = SimpleNamespace(metadata=_config("http://a/v1"))
+    concurrency = {"attack": 4, "target": 2, "judge": 3}
+    campaign = SimpleNamespace(
+        name="nightly",
+        target=None,
+        spec={"attacks": [], "execution": {"concurrency": concurrency}},
+    )
+    execution = launch_spec(campaign, agent, tmp_path)["execution"]
+    assert execution == {
+        "concurrency": concurrency,
+        "output": {"directory": str(tmp_path)},
+    }
