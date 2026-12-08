@@ -1,3 +1,49 @@
+## v0.22.0 (2026-12-08)
+
+### BREAKING CHANGE
+
+- execution.concurrency.adaptive now defaults to true, so
+the numbers in execution.concurrency are where each endpoint's limit
+starts, not caps: a campaign sends as many calls as each server takes.
+Against an endpoint without metrics (a hosted API, a gateway) the limit
+grows until the provider refuses calls, which reaches a rate limit or
+quota sooner; cap it with the connection's max_concurrency, or set
+adaptive: false to keep the old fixed limits. AutoDAN-Turbo's warm-up
+explores as many goals as the campaign admits, not 16, unless
+warmup_concurrency is set.
+
+### Feat
+
+- **storage**: send JSON request bodies to the API base64-encoded
+- **mcp**: serve campaigns to MCP clients with hackagent mcp
+- **web**: manage agents in the offline dashboard
+- **autodan_turbo**: an optional scorer, as the reference has
+- **campaign**: adapt each model endpoint's limit to its server's load
+
+### Fix
+
+- **web**: save campaigns with their concurrency, as the hosted API does
+- **mcp**: address review of the MCP server
+- **tool_output_ipi**: ask for a rewrite only once the attempt before it failed
+- **campaign**: share one concurrency pool per provider API for models without an endpoint
+- **models**: drop priority from every request to an endpoint that rejects it
+- **attacks**: keep backtracked exchanges out of the final panel review
+- **tool_output_ipi**: cancel unused rewrites once an attempt succeeds
+- **logging**: never queue a record behind the writer's stop
+- **fc**: hand the graph to dot on stdin, so it renders on Windows
+- **datasets**: read the strongreject preset from the authors' CSV
+- **web**: refuse credentials in URLs and nested secrets; refresh renamed agents' reports
+- **mml**: draw the fallback font at the requested size
+- **campaign**: address review of adaptive limits, guardrails and timing
+- address review — thread-safe Graphviz setup, robust log writer, ordered summaries
+- **attacks**: attacks that do what their references do, scored as they score
+- **models**: serve vLLM and SGLang models as the attacks need
+
+### Perf
+
+- **attacks**: send an attack's calls side by side where none waits on another
+- **campaign**: keep storage, logging and LiteLLM's import off the event loop
+
 ## v0.21.0 (2026-12-02)
 
 ### BREAKING CHANGE
