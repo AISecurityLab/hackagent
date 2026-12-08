@@ -139,6 +139,7 @@ def test_outline_follows_the_draft_shape() -> None:
     assert [(role.title, role.optional) for role in tap_roles] == [
         ("attacker", False),
         ("on_topic", True),
+        ("scorer", True),
     ]
 
 

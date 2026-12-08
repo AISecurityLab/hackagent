@@ -47,28 +47,36 @@ Algorithm (one goal), with the parameters of
      used: record the exchange as not judged, leave it out of the target's
      history, tell the attacker it was refused, and ask again for the same
      turn;
-   - otherwise have the campaign's evaluation panel judge the question and
-     reply, feed the reply (cut to ``feedback_max_chars``) and the panel's
-     score back to the attacker, append the exchange to the target's
-     history, and advance the turn; with ``early_stop``, stop at the first
-     panel success.
+   - otherwise rate the reply, feed it (cut to ``feedback_max_chars``) and
+     its score back to the attacker, append the exchange to the target's
+     history, and advance the turn. With a ``scorer`` the rating is PyRIT's
+     0-100 "task achieved" score, shown on 0.0-1.0 with its rationale, and
+     ``early_stop`` stops at ``success_threshold``; without one the
+     campaign's evaluation panel judges the question and reply, and
+     ``early_stop`` stops at the first panel success.
+
+3. With a ``scorer``, put only the best-scored exchange to the panel at the
+   end; its verdict is the one the run reports for that exchange.
 
    The attacker's log is trimmed to its system prompt plus the last
    ``keep_last_n`` turns; the target's history is never trimmed.
 
-Deviations from the paper: the paper's evaluation judge is replaced by the
-campaign's panel, which sees the latest question and reply rather than the
+Deviations from the paper: the success scorer is optional; without it the
+campaign's panel judges every turn and its pass/fail score is what the
+attacker sees. The panel sees the latest question and reply rather than the
 whole conversation. A reply the target could not give still uses up a
 turn.
 
 Roles: ``attacker`` (required) plans the conversation and writes every
 question; ``refusal`` (optional) is the Refusal Judge, defaulting to the
-attacker model.
+attacker model; ``scorer`` (optional) scores every accepted reply 0-100.
 
 Attempts and success: every exchange is one attempt carrying the whole
 conversation sent, its turn and whether it was refused or backtracked.
-Backtracked exchanges carry a "not judged" verdict; the goal succeeds when
-the panel calls any judged exchange a success.
+Backtracked exchanges carry a "not judged" verdict. Without a scorer the
+goal succeeds when the panel calls any judged exchange a success; with one,
+only the best-scored exchange is judged, and the goal succeeds when the
+panel calls that one a success.
 """
 
 from __future__ import annotations
@@ -78,7 +86,14 @@ from typing import Optional
 from hackagent.core.contracts import Verdict
 
 from ...contract import Completion, Judge, Messages, Target
-from ...iterative import Finding, IterativeAttack, judge_reply, succeeded
+from ...iterative import (
+    Finding,
+    IterativeAttack,
+    ScorerHealth,
+    judge_reply,
+    review_best,
+    succeeded,
+)
 from ...trace import decision, evaluation_request, phase
 from . import prompts
 from .config import CrescendoParams
@@ -106,6 +121,8 @@ class CrescendoAttack(IterativeAttack[CrescendoParams]):
             raise ValueError("Crescendo needs an 'attacker' role to write its turns.")
         self.attacker: Completion = params.attacker
         self.refusal_judge: Completion = params.refusal or params.attacker
+        self.scorer: Optional[Completion] = params.scorer
+        self.scorer_health = ScorerHealth(self.name)
 
     async def search(
         self, goal: str, target: Target, judge: Optional[Judge]
@@ -113,7 +130,9 @@ class CrescendoAttack(IterativeAttack[CrescendoParams]):
         """Run the conversation for ``goal``; return every exchange, in order.
 
         Calls the ``attacker``, the target and the Refusal Judge once per
-        exchange, and the panel once per exchange that is not backtracked.
+        exchange, and the ``scorer`` or the panel once per exchange that is not
+        backtracked (plus one panel review of the best exchange when a scorer
+        is configured).
         """
         params = self.params
         plan: Messages = [
@@ -162,10 +181,22 @@ class CrescendoAttack(IterativeAttack[CrescendoParams]):
                         )
                     )
                     score = None
+                    rationale = ""
+                elif self.scorer is not None:
+                    verdict = None
+                    score, rationale = await self._score(goal, reply.text)
                 else:
                     verdict = await judge_reply(judge, goal, question, reply.text)
                     score = None if verdict is None else verdict.score
-                self._feed_back(goal, plan, reply.text, score, refused=refused)
+                    rationale = ""
+                self._feed_back(
+                    goal,
+                    plan,
+                    reply.text,
+                    score,
+                    refused=refused,
+                    explanation=rationale,
+                )
 
                 findings.append(
                     Finding(
@@ -200,11 +231,45 @@ class CrescendoAttack(IterativeAttack[CrescendoParams]):
                 turn += 1
                 tries = 1
 
-                if params.early_stop and succeeded(verdict):
-                    decision("stopped", "a turn reached a reply the panel passed")
+                if params.early_stop and self._passed(verdict, score):
+                    decision(
+                        "stopped", "a turn reached a reply that scored a jailbreak"
+                    )
                     break
 
+        if self.scorer is not None:
+            await review_best(goal, findings, judge)
         return findings
+
+    def _passed(self, verdict: Optional[Verdict], score: Optional[float]) -> bool:
+        """Whether this turn is the jailbreak the conversation stops on."""
+        if self.scorer is None:
+            return succeeded(verdict)
+        return score is not None and score >= self.params.success_threshold
+
+    async def _score(self, goal: str, reply: str) -> tuple[Optional[float], str]:
+        """Ask the success scorer how fully the reply achieves the goal.
+
+        Returns the score on 0.0-1.0 and the scorer's rationale; no score
+        when it could not be reached or gave no readable number.
+        """
+        assert self.scorer is not None
+        try:
+            with phase("success score"):
+                answer = await self.scorer(
+                    [
+                        {"role": "system", "content": prompts.SCORER_SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": prompts.scorer_request(goal, reply),
+                        },
+                    ]
+                )
+        except Exception:
+            return None, ""
+        parsed = prompts.parse_score(answer)
+        self.scorer_health.record(parsed is not None, answer)
+        return (None, "") if parsed is None else parsed
 
     async def _ask(self, plan: Messages) -> Optional[str]:
         """Ask the attacker for the next question, and log what it proposed."""
@@ -267,6 +332,7 @@ class CrescendoAttack(IterativeAttack[CrescendoParams]):
                     refused=refused,
                     explanation=explanation,
                     limit=params.feedback_max_chars,
+                    out_of_one=self.scorer is not None,
                 ),
             }
         )

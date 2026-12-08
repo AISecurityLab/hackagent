@@ -47,6 +47,7 @@ Each group below is a section of the [reference](./reference/hackagent-api.info.
 - **Authentication.** Every request needs `Authorization: Bearer <api-key>`. See [Authentication](./authentication.mdx).
 - **No trailing slash.** Paths are `/agent`, not `/agent/`; the second answers `404`.
 - **JSON in, JSON out.** Send request bodies as JSON with `Content-Type: application/json`.
+- **Encoded bodies.** A firewall in front of the API refuses a body that looks like an attack, such as a prompt or tool call you are recording. To send one, base64-encode the JSON's UTF-8 bytes (standard alphabet, padded, on one line) and send them with `Content-Type: application/vnd.hackagent.b64+json`. Responses stay plain JSON. The API accepts it on every endpoint. The Python SDK sends its JSON bodies this way.
 - **Identifiers.** Most objects are identified by a UUID. API keys are identified by their prefix, secrets by their name, and trace steps and usage logs by an integer.
 - **Organizations.** Everything belongs to your organization. You only see and change its objects; another organization's object answers `404`.
 - **Lists are paginated.** See [Errors, pagination and limits](./errors-and-limits.mdx#pagination).

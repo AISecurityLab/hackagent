@@ -83,7 +83,8 @@ figure for every attack.
 [`execution.escalate`](../cli/campaign-files/execution.md#executionspec) and
 [`execution.concurrency`](../cli/campaign-files/execution.md#concurrencyspec)
 keep a run under control; [Shared settings](../attacks/shared-settings.mdx)
-explains both.
+explains both, and [How calls reach the models](./model-load.md) how the
+load on each model is kept in check.
 
 ## Next
 

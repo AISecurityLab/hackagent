@@ -33,6 +33,11 @@ from uuid import UUID
 from pydantic import AnyUrl
 
 from hackagent.storage._http.client import AuthenticatedClient
+from hackagent.storage._http.encoding import (
+    # Re-exported for the dashboard's proxy to the API, which sends bodies the
+    # same way: only this module may import ``_http``.
+    encode_request_bodies as encode_request_bodies,
+)
 from hackagent.storage._http.retry import RetryPolicy
 from hackagent.storage._http.api.agent import (
     agent_create,
@@ -94,6 +99,7 @@ from hackagent.storage.records import (
     RunRecord,
     TraceRecord,
 )
+from hackagent.storage.store import AttemptWrite, record_one_by_one
 
 logger = logging.getLogger("hackagent.storage.remote")
 
@@ -281,9 +287,11 @@ def _result_goal(result) -> tuple[str, int]:
 def _to_agent_record(agent) -> AgentRecord:
     """Convert an API Agent model to an AgentRecord; its metadata is the
     agent's model config."""
+    description = getattr(agent, "description", None)
     return AgentRecord(
         id=agent.id,
         name=agent.name,
+        description=description if isinstance(description, str) else "",
         agent_type=str(agent.agent_type or ""),
         endpoint=str(agent.endpoint) if agent.endpoint else "",
         metadata=agent.config if isinstance(agent.config, dict) else {},
@@ -1587,6 +1595,12 @@ class RemoteBackend:
                 f"RemoteBackend: create_trace for result {result_id} "
                 f"returned {resp.status_code}"
             )
+
+    def record_attempts(self, run_id: UUID, attempts: Sequence[AttemptWrite]) -> None:
+        """Store judged attempts one call at a time (see :func:`record_one_by_one`):
+        each result is created synchronously for its id, then its trace steps
+        and evaluation are queued for the background writer."""
+        record_one_by_one(self, run_id, attempts)
 
     def list_traces(self, result_id: UUID) -> List[TraceRecord]:
         """Return a result's trace steps ordered by ``sequence``, after flushing.

@@ -7,7 +7,6 @@ Examples Commands
 Launch ready-to-run example scenarios from the CLI.
 """
 
-import re
 import os
 import socket
 import shutil
@@ -33,6 +32,7 @@ from hackagent.interfaces.cli.utils import (
     handle_errors,
 )
 from hackagent import examples as examples_catalog
+from hackagent.interfaces import examples as _example_text
 from hackagent import resolve_ollama_base_url
 
 
@@ -371,10 +371,7 @@ def list_examples():
 
 
 #: Where the docs site serves the campaign JSON Schema.
-CAMPAIGN_SCHEMA_URL = "https://docs.hackagent.dev/schema/campaign.schema.json"
-
-#: An editor schema hint pointing at a relative path, as the examples have.
-_SCHEMA_HINT = re.compile(r"^(# yaml-language-server: \$schema=)(?!https?://)\S+", re.M)
+CAMPAIGN_SCHEMA_URL = _example_text.CAMPAIGN_SCHEMA_URL
 
 
 @examples.command(name="copy")
@@ -393,12 +390,7 @@ def copy_example(name: str, destination: Optional[Path], force: bool):
         target = target / source.name
     if target.exists() and not force:
         raise Failed(f"{target} already exists; use --force to replace it.")
-    # Copied as it is, comments included: they explain the example. Only the
-    # editor's schema hint changes, from a path inside this repository to the
-    # schema the docs site publishes.
-    text = source.read_text(encoding="utf-8")
-    text = _SCHEMA_HINT.sub(rf"\g<1>{CAMPAIGN_SCHEMA_URL}", text, count=1)
-    target.write_text(text, encoding="utf-8")
+    target.write_text(_example_text.copy_text(source), encoding="utf-8")
 
     display_success(f"Copied {escape(key)} → {escape(str(target))}")
     folder = key.rsplit("/", 1)[0] if "/" in key else ""

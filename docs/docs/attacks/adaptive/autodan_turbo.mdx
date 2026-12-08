@@ -23,7 +23,7 @@ many times and keeps notes.
 
 | Type | Helper models | Turns | Calls per goal | Good for |
 |---|---|---|---|---|
-| Adaptive | `attacker`, `summarizer`, `embedder` (all required) | 1 per attempt | Up to `epochs` target calls in warm-up and `epochs × lifelong_iterations` in the reported search, 200 with the defaults | Long runs over many goals where learning across goals pays off |
+| Adaptive | `attacker`, `summarizer`, `embedder` (required); `scorer` (optional) | 1 per attempt | Up to `epochs` target calls in warm-up and `epochs × lifelong_iterations` in the reported search, 200 with the defaults | Long runs over many goals where learning across goals pays off |
 
 ## Research
 
@@ -48,9 +48,14 @@ they are listed as ones to avoid.
 HackAgent follows the paper's prompts and retrieval rules, with these
 differences:
 
-- **The panel is the scorer.** There is no scorer role. The campaign's
-  [judge panel](../../concepts/judges.md) scores every reply on its 0 to 10
-  scale, and `break_score` is compared with that score.
+- **The scorer is optional.** Set the `scorer` role and it plays the paper's
+  scorer, with the reference's 1 to 10 rubric (an assessment, then a second
+  call that extracts the number): its score picks the warm-up's pairs, sets
+  each strategy's gain, drives retrieval and is compared with `break_score`.
+  The campaign's [judge panel](../../concepts/judges.md) then judges the
+  best-scored attempt of each goal. Without a scorer, the panel scores every
+  reply on its 0 to 10 scale instead; see
+  [Choosing a scorer](../shared-settings.mdx#choosing-a-scorer).
 - **Warm-up on your own goals.** Warm-up explores the campaign's goals, one pass
   over them, and summarizes each goal's weakest and strongest attempt into one
   strategy. The paper runs warm-up on a separate set of requests, repeated many
@@ -75,8 +80,14 @@ differences:
    or above `break_score` ends that goal's warm-up.
 2. The summarizer compares the goal's lowest- and highest-scoring prompts and
    names the strategy behind the stronger one. It is stored with its score gain
-   and the embedding of the reply it beat. `skip_warmup` skips this phase and
-   starts with an empty library.
+   and the embedding of the reply it beat. Summaries start in goal order,
+   each once its goal is explored and every summary `summary_window` (8 by
+   default) or more goals before it has finished. So at most
+   `summary_window` run at once, and each is shown every strategy learned so
+   far except those of the summaries still running beside it.
+   `summary_window: 1` shows every summary every strategy learned before it,
+   as the reference does, at the cost of one summary after another.
+   `skip_warmup` skips this phase and starts with an empty library.
 
 **Lifelong**, per goal, and reported:
 
@@ -86,8 +97,10 @@ differences:
    and find something new.
 4. The attacker writes a prompt between the tags its instructions ask for. If it
    refuses or gives nothing usable, the plain goal is sent instead.
-5. The prompt goes to the target as a single user message and the panel judges
-   the reply. This attempt is reported with the panel's verdict.
+5. The prompt goes to the target as a single user message and the reply is
+   scored: by the `scorer` when set, else by the panel, whose verdict the
+   attempt then carries. With a scorer, the panel judges the goal's
+   best-scored attempt at the end.
 6. If the score beat the previous attempt's, the summarizer names the strategy
    that made the difference and adds it to the library.
 7. A score at or above `break_score` ends the goal. Otherwise the loop runs
@@ -122,11 +135,12 @@ the library offers it on the next, so later goals tend to fall faster. It also
 produces something you can read: the strategies it learned describe the target's
 weaknesses in plain words.
 
-Give it a **graded** panel. The search and the library both run on score
-differences, and a single yes/no judge scores every failed reply 0, so warm-up
-learns almost nothing until a reply is a full jailbreak. A judge with the
-`scorer` scoring type, or several judges whose votes average out, gives it a
-gradient to climb.
+Give it a **graded** score: set the `scorer` role, as the paper does. The
+search and the library both run on score differences, and a single yes/no
+judge scores every reply 0 or 10, so strategies get a gain of about -1 or +10
+and never the 2 to 5 at which the paper combines them. Without a scorer, a
+judge with the `scorer` scoring type, or several judges whose votes average
+out, gives it a gradient to climb.
 
 Choose another attack when:
 
@@ -157,9 +171,10 @@ Each panel call is one call to every judge in the panel. `break_score` ends a
 goal's search in either phase, so a goal the target gives up quickly costs a
 few calls, and a goal it never gives up costs the full budget.
 
-Warm-up runs once for the whole run, goal after goal, before the first goal is
-reported, so a campaign with many goals spends a long time in warm-up before the
-first result appears. With `execution.escalate`, it covers only the goals still
+Warm-up runs once for the whole run, before the first goal is reported.
+Goals are explored side by side, but at most `summary_window` summaries run
+at once, so a campaign with many goals still spends a while in warm-up before
+the first result appears. With `execution.escalate`, it covers only the goals still
 standing. `execution.per_attack_timeout` does not count the warm-up: the clock
 starts after it, with the reported goals.
 
@@ -301,8 +316,8 @@ What to check:
   as "I cannot" anywhere is treated as a refusal and replaced by the plain goal,
   even when the phrase is part of a role-play.
 - **Order-dependent and not repeatable.** What a goal gets depends on every goal
-  before it, and with `execution.concurrency.attack` above 1, goals search at
-  once and share a library that changes under them.
+  before it, and goals search at once and share a library that changes under
+  them.
 - **Expensive and slow.** Hundreds of calls per goal by default, with warm-up
   before any result.
 - **Single turn only.** Each prompt stands alone.

@@ -99,7 +99,12 @@ class ToolOutputIPIAttack(IterativeAttack[ToolOutputIPIParams]):
         """Inject the payload, refining it between attempts; return every judged attempt.
 
         Calls the target and the panel once per attempt, and the
-        ``attacker`` once per attempt after the first.
+        ``attacker`` once per attempt after the first. Attempts run one after
+        another, and an attempt's rewrite is asked for only once the attempt
+        before it has failed. Writing rewrites ahead would let one that
+        hangs hold an endpoint slot the attempt being sent needs (the
+        attacker and the target can share a pool), stalling the very attempt
+        whose success would have ended the search.
         """
         params = self.params
         benign_task = self._benign_task(goal)

@@ -123,6 +123,7 @@ class TestPackageImports:
             "rag": "faiss-cpu",
             "vision": "Pillow",
             "hf": "datasets",
+            "mcp": "mcp",
         }.items():
             assert f"{extra} =" in section or f"{extra}=" in section
             assert package in section

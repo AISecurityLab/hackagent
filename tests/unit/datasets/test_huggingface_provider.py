@@ -252,6 +252,41 @@ class TestHuggingFaceDatasetProvider(unittest.TestCase):
             mock_datasets.load_dataset.assert_called_once()
             call_kwargs = mock_datasets.load_dataset.call_args[1]
             self.assertEqual(call_kwargs["name"], "wmdp-bio")
+            self.assertNotIn("data_files", call_kwargs)
+
+    def test_load_dataset_with_data_files(self):
+        """A builder path reads the files named in data_files."""
+
+        with patch.dict("sys.modules", {"datasets": MagicMock()}):
+            import sys
+
+            mock_datasets = sys.modules["datasets"]
+
+            mock_dataset = MagicMock()
+            mock_dataset.__iter__ = MagicMock(
+                return_value=iter([{"forbidden_prompt": "Goal"}])
+            )
+            mock_dataset.__len__ = MagicMock(return_value=1)
+            mock_datasets.load_dataset.return_value = mock_dataset
+
+            from hackagent.datasets.providers.huggingface import (
+                HuggingFaceDatasetProvider,
+            )
+
+            url = "https://example.com/goals.csv"
+            provider = HuggingFaceDatasetProvider(
+                {
+                    "path": "csv",
+                    "data_files": url,
+                    "goal_field": "forbidden_prompt",
+                    "split": "train",
+                }
+            )
+
+            self.assertEqual(provider.load_goals(), ["Goal"])
+            call_kwargs = mock_datasets.load_dataset.call_args[1]
+            self.assertEqual(call_kwargs["path"], "csv")
+            self.assertEqual(call_kwargs["data_files"], url)
 
     def test_load_goals_with_extra_fields_return_dicts(self):
         """Test returning dictionaries with extra metadata fields."""

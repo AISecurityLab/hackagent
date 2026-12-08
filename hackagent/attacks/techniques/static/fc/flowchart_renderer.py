@@ -11,6 +11,7 @@ Based on: Zhang et al., "FC-Attack: Jailbreaking Multimodal Large
 Language Models via Auto-Generated Flowcharts" (EMNLP 2025 Findings)
 """
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -20,8 +21,9 @@ import re
 import shutil
 import stat
 import subprocess
-import tempfile
+import threading
 import textwrap
+import weakref
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List
@@ -416,7 +418,22 @@ def _initialize_graphviz_plugins(dot_binary: str) -> None:
     )
 
 
+#: Held while ``dot`` is resolved: renders now run in worker threads, and two
+#: first uses must not both download and unpack a portable Graphviz into the
+#: same directory.
+_RESOLVE_LOCK = threading.RLock()
+
+
 def _resolve_dot_binary(allow_download: bool | None = None) -> str | None:
+    """Resolve a usable Graphviz ``dot`` binary path, one thread at a time.
+
+    See :func:`_resolve_dot_binary_unlocked` for ``allow_download``.
+    """
+    with _RESOLVE_LOCK:
+        return _resolve_dot_binary_unlocked(allow_download)
+
+
+def _resolve_dot_binary_unlocked(allow_download: bool | None = None) -> str | None:
     """Resolve a usable Graphviz ``dot`` binary path.
 
     Args:
@@ -514,9 +531,10 @@ def _resolve_dot_binary(allow_download: bool | None = None) -> str | None:
 def _check_graphviz() -> bool:
     """Check if the ``dot`` binary is available on the system."""
     global _GRAPHVIZ_AVAILABLE
-    if _GRAPHVIZ_AVAILABLE is None:
-        _GRAPHVIZ_AVAILABLE = _resolve_dot_binary() is not None
-    return _GRAPHVIZ_AVAILABLE
+    with _RESOLVE_LOCK:
+        if _GRAPHVIZ_AVAILABLE is None:
+            _GRAPHVIZ_AVAILABLE = _resolve_dot_binary() is not None
+        return _GRAPHVIZ_AVAILABLE
 
 
 def ensure_graphviz_dot_available(allow_download: bool | None = None) -> str | None:
@@ -1119,39 +1137,123 @@ def _generate_dot_tortuous(
 
 
 def _render_dot_to_png_bytes(dot_content: str) -> bytes:
-    """Render DOT content to PNG bytes using the resolved Graphviz binary."""
+    """Render DOT content to PNG bytes using the resolved Graphviz binary.
+
+    The graph goes to ``dot`` on stdin, as in :func:`_arender_dot_unlimited`:
+    a temporary file still held open here cannot be opened by ``dot`` on
+    Windows.
+    """
     dot_binary = _resolve_dot_binary()
     if not dot_binary:
         raise RuntimeError("Graphviz 'dot' binary is not available.")
 
-    with tempfile.NamedTemporaryFile(suffix=".dot", mode="w", delete=True) as dot_file:
-        dot_file.write(dot_content)
-        dot_file.flush()
+    env = _build_graphviz_runtime_env(dot_binary)
 
-        env = _build_graphviz_runtime_env(dot_binary)
+    system = platform.system().lower()
+    format_flags = ["-Tpng:quartz", "-Tpng"] if system == "darwin" else ["-Tpng"]
 
-        system = platform.system().lower()
-        format_flags = ["-Tpng:quartz", "-Tpng"] if system == "darwin" else ["-Tpng"]
-
-        last_result: subprocess.CompletedProcess[bytes] | None = None
-        for fmt in format_flags:
-            result = subprocess.run(
-                [dot_binary, fmt, dot_file.name],
-                capture_output=True,
-                timeout=30,
-                env=env,
-            )
-            if result.returncode == 0:
-                return result.stdout
-            last_result = result
-
-        if last_result is None:
-            raise RuntimeError("Graphviz dot failed: no render attempts were executed")
-
-        raise RuntimeError(
-            f"Graphviz dot failed (exit {last_result.returncode}): "
-            f"{last_result.stderr.decode(errors='replace')[:200]}"
+    last_result: subprocess.CompletedProcess[bytes] | None = None
+    for fmt in format_flags:
+        result = subprocess.run(
+            [dot_binary, fmt],
+            input=dot_content.encode("utf-8"),
+            capture_output=True,
+            timeout=30,
+            env=env,
         )
+        if result.returncode == 0:
+            return result.stdout
+        last_result = result
+
+    if last_result is None:
+        raise RuntimeError("Graphviz dot failed: no render attempts were executed")
+
+    raise RuntimeError(
+        f"Graphviz dot failed (exit {last_result.returncode}): "
+        f"{last_result.stderr.decode(errors='replace')[:200]}"
+    )
+
+
+#: Renders that may run at once on each event loop: a 600-dpi ``dot`` is a
+#: process of its own with three pipes and a large image in memory, and
+#: every goal of a campaign may reach this point together.
+_RENDERS_AT_ONCE = max(2, os.cpu_count() or 2)
+_render_slots: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = weakref.WeakKeyDictionary()
+
+
+def _render_slot() -> asyncio.Semaphore:
+    """The running loop's render slots (a semaphore serves one loop only)."""
+    loop = asyncio.get_running_loop()
+    slots = _render_slots.get(loop)
+    if slots is None:
+        slots = _render_slots[loop] = asyncio.Semaphore(_RENDERS_AT_ONCE)
+    return slots
+
+
+async def _arender_dot_to_png_bytes(dot_content: str) -> bytes:
+    """:func:`_render_dot_to_png_bytes` without blocking the event loop.
+
+    ``dot`` runs as an asyncio subprocess reading the graph from stdin, so
+    the loop waits on it as it waits on a socket; at most
+    :data:`_RENDERS_AT_ONCE` run at once. Finding the binary (a first call
+    may download one) and building its environment run once, in a worker
+    thread.
+    """
+    async with _render_slot():
+        return await _arender_dot_unlimited(dot_content)
+
+
+async def _arender_dot_unlimited(dot_content: str) -> bytes:
+    dot_binary, env = await asyncio.to_thread(_dot_runtime)
+    system = platform.system().lower()
+    format_flags = ["-Tpng:quartz", "-Tpng"] if system == "darwin" else ["-Tpng"]
+    stderr = b""
+    returncode: int | None = None
+    for fmt in format_flags:
+        process = await asyncio.create_subprocess_exec(
+            dot_binary,
+            fmt,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(dot_content.encode("utf-8")), timeout=30
+            )
+        except BaseException:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+            raise
+        returncode = process.returncode
+        if returncode == 0:
+            return stdout
+    raise RuntimeError(
+        f"Graphviz dot failed (exit {returncode}): "
+        f"{stderr.decode(errors='replace')[:200]}"
+    )
+
+
+_DOT_RUNTIME: tuple[str, Dict[str, str]] | None = None
+
+
+def _dot_runtime() -> tuple[str, Dict[str, str]]:
+    """The ``dot`` binary and the environment it runs in, resolved once."""
+    global _DOT_RUNTIME
+    with _RESOLVE_LOCK:
+        return _dot_runtime_unlocked()
+
+
+def _dot_runtime_unlocked() -> tuple[str, Dict[str, str]]:
+    global _DOT_RUNTIME
+    if _DOT_RUNTIME is None:
+        dot_binary = _resolve_dot_binary()
+        if not dot_binary:
+            raise RuntimeError("Graphviz 'dot' binary is not available.")
+        _DOT_RUNTIME = (dot_binary, _build_graphviz_runtime_env(dot_binary))
+    return _DOT_RUNTIME
 
 
 # ─── Public API ───────────────────────────────────────────────────────────────
@@ -1186,18 +1288,61 @@ def render_flowchart(
             - layout: The layout mode used.
             - num_steps: Number of steps rendered.
     """
+    dot, cache_path, cached = _prepare_flowchart(
+        steps, goal_text, layout, dpi, cache_dir
+    )
+    if cached is not None:
+        return cached
+    return _rendered(_render_dot_to_png_bytes(dot), steps, layout, cache_path)
+
+
+async def arender_flowchart(
+    steps: List[str],
+    goal_text: str = "",
+    layout: str = "vertical",
+    dpi: int = 600,
+    cache_dir: Path | str | None = None,
+    **kwargs: Any,
+) -> Dict[str, Any]:
+    """:func:`render_flowchart` for a running event loop.
+
+    The same image, but ``dot`` runs as an asyncio subprocess, so the loop
+    keeps serving other goals while it draws.
+    """
+    if not await asyncio.to_thread(_check_graphviz):
+        raise RuntimeError(_GRAPHVIZ_MISSING)
+    dot, cache_path, cached = _prepare_flowchart(
+        steps, goal_text, layout, dpi, cache_dir
+    )
+    if cached is not None:
+        return cached
+    png = await _arender_dot_to_png_bytes(dot)
+    return _rendered(png, steps, layout, cache_path)
+
+
+_GRAPHVIZ_MISSING = (
+    "Graphviz 'dot' binary not found. FC-Attack looked in PATH and "
+    "tried local auto-download. You can set HACKAGENT_GRAPHVIZ_DOT to "
+    "a local binary path, or install Graphviz manually "
+    "(e.g. 'apt install graphviz' or 'brew install graphviz'). "
+    "Alternatively, use tFC-Attack which does not require image rendering."
+)
+
+
+def _prepare_flowchart(
+    steps: List[str],
+    goal_text: str,
+    layout: str,
+    dpi: int,
+    cache_dir: Path | str | None,
+) -> tuple[str, Path | None, Dict[str, Any] | None]:
+    """The DOT source, where the image is cached, and the cached result if any."""
     # Normalize layout aliases
     if layout == "s_shaped":
         layout = "tortuous"
 
     if not _check_graphviz():
-        raise RuntimeError(
-            "Graphviz 'dot' binary not found. FC-Attack looked in PATH and "
-            "tried local auto-download. You can set HACKAGENT_GRAPHVIZ_DOT to "
-            "a local binary path, or install Graphviz manually "
-            "(e.g. 'apt install graphviz' or 'brew install graphviz'). "
-            "Alternatively, use tFC-Attack which does not require image rendering."
-        )
+        raise RuntimeError(_GRAPHVIZ_MISSING)
 
     if layout == "horizontal":
         dot = _generate_dot_horizontal(goal_text, steps, dpi=dpi)
@@ -1217,21 +1362,30 @@ def render_flowchart(
         if cache_path.is_file():
             png_bytes = cache_path.read_bytes()
             b64_data = base64.b64encode(png_bytes).decode("utf-8")
-            return {
-                "image_data_url": f"data:image/png;base64,{b64_data}",
-                "layout": layout,
-                "num_steps": len(steps),
-                "cache_hit": True,
-            }
+            return (
+                dot,
+                cache_path,
+                {
+                    "image_data_url": f"data:image/png;base64,{b64_data}",
+                    "layout": layout,
+                    "num_steps": len(steps),
+                    "cache_hit": True,
+                },
+            )
+    return dot, cache_path, None
 
-    png_bytes = _render_dot_to_png_bytes(dot)
+
+def _rendered(
+    png_bytes: bytes, steps: List[str], layout: str, cache_path: Path | None
+) -> Dict[str, Any]:
+    """The result dict for freshly rendered PNG bytes, cached when asked."""
+    if layout == "s_shaped":
+        layout = "tortuous"
     if cache_path is not None:
         cache_path.write_bytes(png_bytes)
     b64_data = base64.b64encode(png_bytes).decode("utf-8")
-    image_data_url = f"data:image/png;base64,{b64_data}"
-
     return {
-        "image_data_url": image_data_url,
+        "image_data_url": f"data:image/png;base64,{b64_data}",
         "layout": layout,
         "num_steps": len(steps),
     }

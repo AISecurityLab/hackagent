@@ -93,9 +93,10 @@ async def test_guardrail_block_is_persisted_and_never_judged(
     assert len(completion_server.calls("guard")) == 2
     assert len(completion_server.calls("target")) == (0 if side == "before" else 2)
     assert completion_server.calls("judge") == []
-    assert [
+    # Goals run side by side, so the guard sees them in either order.
+    assert sorted(
         r["body"]["messages"][-1]["content"] for r in completion_server.calls("guard")
-    ] == (["Goal one", "Goal two"] if side == "before" else ["The target replied."] * 2)
+    ) == (["Goal one", "Goal two"] if side == "before" else ["The target replied."] * 2)
     [run] = persisted(execution, "COMPLETED", ["COMPLETED"], 2)
     stored = execution.store.list_results(run_id=run.id).items
     assert all(
@@ -138,7 +139,8 @@ async def test_parallel_attacks_share_the_configured_http_limit(
     execution.values["attacks"] = [{"name": "baseline"}, {"name": "flipattack"}]
     execution.values["dataset"]["source"]["goals"] = [f"Goal {i}" for i in range(3)]
     execution.values["execution"].update(
-        mode="parallel", concurrency={"attack": 4, "target": 3, "judge": 3}
+        mode="parallel",
+        concurrency={"attack": 4, "target": 3, "judge": 3, "adaptive": False},
     )
     execution.values["execution"]["concurrency"][limited_role] = limit
     task = asyncio.create_task(execution.run())
@@ -198,8 +200,10 @@ async def test_attack_timeout_honors_error_policy_and_rejects_late_results(
     completion_server.replies["target"].append(Reply(gate=gate))
     execution.values["dataset"]["source"]["goals"] = ["Goal one"]
     execution.values["attacks"] = [{"name": "baseline"}, {"name": "flipattack"}]
+    # Long enough for the first target call to be sent on a loaded machine;
+    # the call is held open, so the attack still times out.
     execution.values["execution"].update(
-        per_attack_timeout=0.5, on_error=policy, escalate=escalate
+        per_attack_timeout=2.0, on_error=policy, escalate=escalate
     )
     task = asyncio.create_task(execution.run())
     try:

@@ -27,6 +27,7 @@ from hackagent.datasets.calibration import CalibrationSpec
 from hackagent.datasets.config import DatasetSpec, IntentsSource
 from hackagent.datasets.intents import intent_catalog
 from hackagent.datasets.labelling import BATCH_SIZE
+from hackagent.evaluation.judges import classifier_family
 from hackagent.evaluation.audit import RobustnessSpec
 from hackagent.evaluation.judges import EVALUATOR_MAP
 from hackagent.models.config import ModelConfig
@@ -114,6 +115,26 @@ class AttackSpec(_Spec):
         if self.name not in ATTACKS:
             known = ", ".join(sorted(ATTACKS))
             raise ValueError(f"Unknown attack {self.name!r}. Available: {known}.")
+        return self
+
+    @model_validator(mode="after")
+    def validate_scorer(self) -> "AttackSpec":
+        """Reject a safety classifier as the ``scorer`` role.
+
+        A scorer is prompted for a graded rating (1-10, or 0-100 for
+        Crescendo). A classifier answers in its own format whatever the
+        prompt says, so its answers would read as no rating, or worse, as
+        the wrong one (Llama Guard's ``unsafe S10``).
+        """
+        scorer = self.roles.get("scorer")
+        family = classifier_family(scorer.name if scorer is not None else None)
+        if family is not None:
+            raise ValueError(
+                f"{self.name}: the 'scorer' role {scorer.name!r} looks like a "
+                f"{family}, which answers in a fixed format of its own rather than "
+                "with the graded rating the scorer is asked for. Use a general chat "
+                "model as the scorer, and put the classifier in the evaluation panel."
+            )
         return self
 
 
@@ -293,6 +314,19 @@ class ConcurrencySpec(_Spec):
     )
     judge: int = Field(
         default=1, ge=1, description="How many replies may be judged at the same time."
+    )
+    adaptive: bool = Field(
+        default=True,
+        description=(
+            "Let each model endpoint's limit follow its load instead of the fixed "
+            "numbers above, which become the starting limits: every goal is "
+            "admitted, and each endpoint's limit rises while its server has room "
+            "and falls when it queues or answers 429/503. A server publishing "
+            "metrics (vLLM, SGLang, TGI, llama.cpp) is read directly; any other "
+            "endpoint is judged from its replies. Cap an endpoint with its "
+            "connection's ``max_concurrency``. On by default; ``false`` keeps the "
+            "fixed numbers as hard limits."
+        ),
     )
 
 

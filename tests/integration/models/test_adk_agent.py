@@ -237,14 +237,17 @@ class TestGoogleADKCampaignIntegration:
         adk_campaign,
     ):
         from hackagent.models.completions.adk import ADKModel
+        from hackagent.models.limits import LimitedModel
         from hackagent.models.retry import RetryingModel
         from hackagent.orchestrator.campaign import load_campaign, resolve_campaign
 
         resolved = resolve_campaign(load_campaign(adk_campaign([ONE_TEMPLATE])))
 
-        # The campaign retries the target, so the ADK model comes wrapped.
+        # The campaign retries the target, and limits each attempt through its
+        # endpoint's pool, so the ADK model comes wrapped twice.
         assert isinstance(resolved.target, RetryingModel)
-        assert isinstance(resolved.target.model, ADKModel)
+        assert isinstance(resolved.target.model, LimitedModel)
+        assert isinstance(resolved.target.model.model, ADKModel)
 
     @pytest.mark.timeout(600)
     def test_a_static_attack_reaches_the_agent_and_is_recorded(

@@ -232,6 +232,52 @@ Return one agent by id (a UUID or its string form).
 
 - `RuntimeError` - When no such agent exists.
 
+#### create\_agent
+
+```python
+def create_agent(*,
+                 name: str,
+                 config: Dict[str, Any],
+                 description: str = "") -> Any
+```
+
+Create a target agent with `config` as its model config (local storage).
+
+**Raises**:
+
+- `hackagent.storage.local.AgentNameTaken` - When the name is taken.
+
+#### update\_agent
+
+```python
+def update_agent(agent_id: Any,
+                 *,
+                 name: Optional[str] = None,
+                 description: Optional[str] = None,
+                 config: Optional[Dict[str, Any]] = None) -> Any
+```
+
+Change an agent&#x27;s name, description or config; `None` keeps one
+(local storage). A new config also becomes its saved campaigns&#x27; target.
+
+**Raises**:
+
+- `hackagent.storage.local.AgentNameTaken` - When the new name is taken.
+- `RuntimeError` - When no such agent exists.
+
+#### delete\_agent
+
+```python
+def delete_agent(agent_id: Any) -> None
+```
+
+Delete an agent. In local storage its attacks, campaigns and runs
+go with it, and an agent with a run still going is kept.
+
+**Raises**:
+
+- `ValueError` - When one of its runs is still going (local storage).
+
 #### attacks
 
 ```python

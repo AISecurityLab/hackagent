@@ -143,6 +143,7 @@ _PRIVATE = ("hackagent/storage/_http", "hackagent/attacks/_lib/legacy_seams")
 #: its private helpers under public names.
 _RENAMED = {
     "interfaces/web/__init__": "interfaces/web/index",
+    "interfaces/web/_agent_payload": "interfaces/web/agent_payload",
     "interfaces/web/_launcher": "interfaces/web/launcher",
     "interfaces/web/_local_api": "interfaces/web/local_api",
     "interfaces/web/_remote_launcher": "interfaces/web/remote_launcher",

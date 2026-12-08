@@ -253,7 +253,9 @@ The run options override parts of the file for one run:
   server's process id with `--ollama-pid` or `--server-pid` (and
   `--judge-server-pid`, `--attacker-server-pid` for separate servers) to fail as
   soon as that process exits, instead of waiting out the timeout.
-- **`--concurrency N`** sets the attack, target and judge concurrency at once.
+- **`--concurrency N`** sets the attack, target and judge concurrency at once:
+  where each endpoint's limit starts, or, with `execution.concurrency.adaptive:
+  false`, the limits themselves ([How calls reach the models](../concepts/model-load.md)).
 - **`--output-directory DIR`** writes the run's files somewhere else.
 
 ## Where results go

@@ -16,6 +16,7 @@ Every command the `hackagent` executable offers. Run any of them with `--help` t
 | `hackagent doctor` | Check the setup for common problems. |
 | `hackagent examples` | List, copy and run the example campaigns. |
 | `hackagent init` | Set up HackAgent for the first time. |
+| `hackagent mcp` | Serve HackAgent's tools to MCP clients over stdio. |
 | `hackagent results` | Show what past runs found. |
 | `hackagent run` | Run a campaign queued from the dashboard on this machine. |
 | `hackagent web` | Open the web dashboard. |
@@ -54,7 +55,7 @@ hackagent campaign run [OPTIONS] [FILE]
 | `--judge-endpoint` | option | no | Repoint the other OpenAI judges. |
 | `--attacker-endpoint`, `--decorator-endpoint` | option | no | Repoint attack role models (also: --decorator-endpoint). |
 | `--output-directory` | option | no | Override where result files are written. |
-| `--concurrency` | option | no | Set attack/target/judge concurrency alike. |
+| `--concurrency` | option | no | Set attack/target/judge concurrency alike: where each model endpoint's limit starts, or the limits themselves when execution.concurrency.adaptive is false. |
 | `--wait-for-ollama` | option | no | Wait this long for Ollama to answer before giving up. Defaults to `0.0`. |
 | `--ollama-pid` | option | no | Stop waiting if this Ollama process exits. |
 | `--wait-for-server` | option | no | Wait this long for OpenAI-compatible servers to answer. Defaults to `0.0`. |
@@ -248,6 +249,14 @@ Set up HackAgent for the first time.
 
 ```text
 hackagent init [OPTIONS]
+```
+
+## `hackagent mcp`
+
+Serve HackAgent's tools to MCP clients over stdio.
+
+```text
+hackagent mcp [OPTIONS]
 ```
 
 ## `hackagent results`

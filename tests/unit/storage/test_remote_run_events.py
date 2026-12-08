@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from uuid import uuid4
 
@@ -61,7 +62,8 @@ def test_sends_the_batch_with_the_executor_s_key():
     assert request.method == "POST"
     assert request.url.path == f"/api/run/{run_id}/events"
     assert request.headers["Authorization"] == "Bearer run-token"
-    assert json.loads(request.content) == {"events": [EVENT]}
+    assert request.headers["Content-Type"] == "application/vnd.hackagent.b64+json"
+    assert json.loads(base64.b64decode(request.content)) == {"events": [EVENT]}
     assert result["accepted"] == 1
 
 

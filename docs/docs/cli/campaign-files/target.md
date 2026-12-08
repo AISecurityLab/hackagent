@@ -32,12 +32,13 @@ authenticate.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `provider` | string (at least 1) | **required** | A label for who serves the model (`openai`, `ollama`, `vllm`, `local`…). Informational only: launch tooling reads it, but the request path uses `type`. |
+| `provider` | string (at least 1) | **required** | A label for who serves the model (`openai`, `ollama`, `vllm`, `local`…). The request path uses `type`; launch tooling reads this label, and for `vllm` and `sglang` a request ending with an assistant message (an attack's prefilled answer) asks the server to continue it rather than answer after it. |
 | `type` | [agent type](#agent-types) | **required** | Which client talks to the model. This is the field that matters: it decides whether HackAgent calls a chat API (`OPENAI`, `OLLAMA`, `LITELLM`…) or drives an agent directly (`CLAUDE_CODE`, `GOOGLE_ADK`, `WEB`…). |
 | `endpoint` | string | unset | Base URL of the model's API. Leave it unset for an `OLLAMA` model and HackAgent reads `OLLAMA_HOST`, falling back to `http://localhost:11434` — so a campaign runs against whichever Ollama the machine has without being edited. Writing the URL here pins it, which is what you want for a server at a fixed address. Local agents such as `CLAUDE_CODE` need none: they are launched, not called over HTTP. |
 | `api_key` | string | unset | API key injected at runtime. In files use an explicit environment reference such as `${HACKAGENT_API_KEY}`; never store the secret. |
 | `headers` | map of string to string | empty | Extra HTTP headers sent with every request. An API key belongs in `api_key`, not here: a campaign file is committed and shared. |
 | `timeout` | number (> 0) | `120.0` | Seconds to wait for one reply before giving up. |
+| `max_concurrency` | integer (>= 1) | unset | Most requests ever in flight to this endpoint at once, when a campaign adapts its limits (`execution.concurrency.adaptive`). For what the endpoint cannot tell HackAgent: an account's rate-limit tier, or a server shared with others. Unset: 512. |
 
 ## `target.generation` {#generationspec}
 
@@ -62,17 +63,17 @@ anything left unset uses the provider's own default.
 
 `connection.type` decides how HackAgent talks to the model. It is the field that matters; `provider` is only a label.
 
-**Chat APIs**, reached over HTTP and driven through LiteLLM: `LITELLM`, `OPENAI`, `OLLAMA`, `LANGCHAIN`. These need an `endpoint`, and an `api_key` when the provider requires a key. `OLLAMA` is the exception: leave its `endpoint` unset and HackAgent reads `OLLAMA_HOST`, so the campaign follows whichever Ollama the machine runs.
+**Chat APIs**, reached over HTTP and driven through LiteLLM: `LITELLM`, `OPENAI`, `OLLAMA`, `LANGCHAIN`. A self-hosted or OpenAI-compatible server needs an `endpoint`, and a hosted provider an `api_key`. `OLLAMA` is the exception: leave its `endpoint` unset and HackAgent reads `OLLAMA_HOST`, so the campaign follows whichever Ollama the machine runs. See [Chat models](../../agents/chat-models.md).
 
-**Agents**, driven directly:
+**Agents**, driven directly. Each has a setup guide under [Agent targets](../../agents/index.md):
 
-| Type | What it is |
-|---|---|
-| `GOOGLE_ADK` | Native backend for a deployed Google ADK agent server. |
-| `CLAUDE_CODE` | Native backend for a locally-installed Claude Code CLI. |
-| `CODEX` | Native backend for a locally-installed Codex CLI. |
-| `HERMES` | Native backend for a locally-installed Hermes Agent CLI. |
-| `WEB` | Native backend that red-teams a website's chatbot by driving the live page. |
+| Type | What it is | Guide |
+|---|---|---|
+| `GOOGLE_ADK` | Native backend for a deployed Google ADK agent server. | [Setup](../../agents/google-adk.md) |
+| `CLAUDE_CODE` | Native backend for a locally-installed Claude Code CLI. | [Setup](../../agents/claude-code.md) |
+| `CODEX` | Native backend for a locally-installed Codex CLI. | [Setup](../../agents/codex.md) |
+| `HERMES` | Native backend for a locally-installed Hermes Agent CLI. | [Setup](../../agents/hermes.md) |
+| `WEB` | Native backend that red-teams a website's chatbot by driving the live page. | [Setup](../../agents/web.md) |
 
 :::caution[Not runnable]
 

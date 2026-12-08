@@ -26,9 +26,10 @@ _CONTRACTS = (
     "Depth-0 packages are mutually independent",
     "storage._http is private",
     "textual, flask, and click stay under interfaces",
+    "mcp stays under interfaces",
     "No logging-handler setup outside interfaces",
 )
-_KEPT_SUMMARY = "Contracts: 5 kept, 0 broken."
+_KEPT_SUMMARY = "Contracts: 6 kept, 0 broken."
 
 
 def test_lint_imports_keeps_contracts():

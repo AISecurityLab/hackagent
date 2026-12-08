@@ -56,7 +56,7 @@ Then run:
 | `binary` | argv[0], checked with `shutil.which` at construction. `ollama` starts Hermes with `ollama launch hermes --model <name>` | `hermes` |
 | `provider` | `--provider <provider>` | unset |
 | `cwd` | working directory Hermes operates in | unset |
-| `timeout` | `subprocess.run(..., timeout=)` seconds | `600` |
+| `connection.timeout` | `subprocess.run(..., timeout=)` seconds. Set it under `connection`, not `options` | `120` |
 | `ignore_user_config` | `--ignore-user-config` | `True`, or `False` when `binary` is `ollama` |
 | `safe_mode` | `--safe-mode` | `False` |
 | `source` | `--source <source>` | unset |
@@ -76,7 +76,7 @@ The adapter therefore defaults to isolation:
 - `safe_mode: true` opts into `--safe-mode` for maximum isolation (all customizations disabled).
 - `--source` is not passed by default: recent Hermes versions accept it only under `hermes chat`, not with `-z`. Set `source` if your version takes it.
 
-For stronger separation still, point `cwd` at a scratch directory and/or run the target under a dedicated `hermes profile` so the operator's real profile, memory and skills are never touched.
+Fresh sessions and `--ignore-user-config` do not keep the run out of the profile's memory and skills. To leave your own Hermes untouched, run the target under a disposable `hermes profile` and delete it afterwards. `cwd` only changes where Hermes's file tools act.
 
 ---
 

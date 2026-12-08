@@ -288,6 +288,12 @@
           "minimum": 1,
           "title": "Judge",
           "type": "integer"
+        },
+        "adaptive": {
+          "default": true,
+          "description": "Let each model endpoint's limit follow its load instead of the fixed numbers above, which become the starting limits: every goal is admitted, and each endpoint's limit rises while its server has room and falls when it queues or answers 429/503. A server publishing metrics (vLLM, SGLang, TGI, llama.cpp) is read directly; any other endpoint is judged from its replies. Cap an endpoint with its connection's ``max_concurrency``. On by default; ``false`` keeps the fixed numbers as hard limits.",
+          "title": "Adaptive",
+          "type": "boolean"
         }
       },
       "title": "ConcurrencySpec",
@@ -298,7 +304,7 @@
       "description": "How to reach a model: which client to use, where it lives, and how to\nauthenticate.",
       "properties": {
         "provider": {
-          "description": "A label for who serves the model (``openai``, ``ollama``, ``vllm``, ``local``\u2026). Informational only: launch tooling reads it, but the request path uses ``type``.",
+          "description": "A label for who serves the model (``openai``, ``ollama``, ``vllm``, ``local``\u2026). The request path uses ``type``; launch tooling reads this label, and for ``vllm`` and ``sglang`` a request ending with an assistant message (an attack's prefilled answer) asks the server to continue it rather than answer after it.",
           "minLength": 1,
           "title": "Provider",
           "type": "string"
@@ -347,6 +353,20 @@
           "exclusiveMinimum": 0,
           "title": "Timeout",
           "type": "number"
+        },
+        "max_concurrency": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Most requests ever in flight to this endpoint at once, when a campaign adapts its limits (``execution.concurrency.adaptive``). For what the endpoint cannot tell HackAgent: an account's rate-limit tier, or a server shared with others. Unset: 512.",
+          "title": "Max Concurrency"
         }
       },
       "required": [

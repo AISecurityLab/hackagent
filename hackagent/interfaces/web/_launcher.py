@@ -38,11 +38,23 @@ class LaunchRefused(Exception):
 
 
 class _RecordingStore:
-    """The dashboard's store, reporting the campaign run the runner starts."""
+    """The dashboard's store, reporting the campaign run the runner starts,
+    and recording it under the campaign's own agent."""
 
-    def __init__(self, backend: Any, on_start) -> None:
+    def __init__(self, backend: Any, agent: Any, on_start) -> None:
         self._backend = backend
+        self._agent = agent
         self._on_start = on_start
+
+    def create_or_update_agent(self, name: str, config: Dict[str, Any]) -> Any:
+        """The launched campaign's agent; nothing is registered.
+
+        The runner registers its target under the model's name, which need
+        not be the agent's: a dashboard agent "My bot" serving "gpt-4o-mini"
+        would otherwise have its runs recorded under a second agent named
+        after the model, or overwrite the config of one already so named.
+        """
+        return self._agent
 
     def start_campaign(self, agent_id: UUID, spec: Dict[str, Any]) -> Any:
         record = self._backend.start_campaign(agent_id, spec)
@@ -56,11 +68,17 @@ class _RecordingStore:
 def launch_spec(campaign: Any, agent: Any, output_root: Path) -> Dict[str, Any]:
     """The full spec a saved campaign runs with: the target it was saved
     with (the agent's config, for a campaign saved before targets were
-    kept), local storage, and run files under ``output_root``."""
+    kept), its saved concurrency, local storage, and run files under
+    ``output_root``."""
+    saved = campaign.spec.get("execution")
+    concurrency = saved.get("concurrency") if isinstance(saved, dict) else None
+    execution: Dict[str, Any] = {"output": {"directory": str(output_root)}}
+    if concurrency is not None:
+        execution = {"concurrency": concurrency, **execution}
     spec = {
         **campaign.spec,
         "target": getattr(campaign, "target", None) or agent.metadata,
-        "execution": {"output": {"directory": str(output_root)}},
+        "execution": execution,
     }
     meta = dict(spec.get("campaign") or {})
     meta.setdefault("name", campaign.name)
@@ -116,7 +134,7 @@ class LocalLauncher:
             try:
                 run_campaign(
                     spec,
-                    store=_RecordingStore(self._client.backend, on_start),
+                    store=_RecordingStore(self._client.backend, agent, on_start),
                     settings=self._client.settings,
                     resolved=resolved,
                     cancel=cancel,

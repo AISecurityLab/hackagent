@@ -11,9 +11,13 @@ from the SQLite store through the facade. Local is the default backend.
 Campaigns are saved to the local
 store and launched on this machine: a launch runs the campaign in this process
 (see :mod:`._launcher`), and its parent run and attack runs are served like any
-other while their results land. The other write routes (agents, keys, the
-account) return 501: they belong to the hosted service. The technique catalogue
-and campaign schema need no account either.
+other while their results land. Agents are created, edited and deleted here
+too, checked as the hosted API checks them (see :mod:`._agent_payload`): their
+credentials are ``${VARIABLE}`` references, read from this machine's
+environment when a campaign launches. Deleting an agent deletes what was
+recorded against it. The other write routes (attacks, runs, results, keys, the
+account) return 501. The technique catalogue and campaign schema need no
+account either.
 """
 
 from __future__ import annotations
@@ -26,10 +30,12 @@ from uuid import UUID
 from flask import Blueprint, jsonify, request
 
 from hackagent.interfaces.web import _serializers as ser
+from hackagent.interfaces.web._agent_payload import NAME_TAKEN, agent_errors
 from hackagent.interfaces.web._launcher import LaunchRefused, LocalLauncher, launch_spec
 from hackagent.interfaces.web._run_reports import register_run_reports
 from hackagent.orchestrator.campaign.loader import load_stored_campaign
 from hackagent.reporting.http import ACTIVE_CAMPAIGN_RUN
+from hackagent.storage.local import AgentNameTaken
 
 logger = logging.getLogger("hackagent.interfaces.web.local")
 
@@ -77,9 +83,9 @@ def _read_only(**_route_args):
             {
                 "detail": (
                     "This HackAgent dashboard is running offline against the local "
-                    "database: agents, keys and the account belong to the hosted "
-                    "service. A campaign run registers its target as an agent here; "
-                    "configure an API key to manage them in the hosted API."
+                    "database, where attacks, runs and results are recorded by the "
+                    "campaigns you launch, and keys and the account belong to the "
+                    "hosted service. Configure an API key to use the hosted API."
                 )
             }
         ),
@@ -87,8 +93,34 @@ def _read_only(**_route_args):
     )
 
 
+#: Why an agent cannot be deleted while one of its runs is going.
+ACTIVE_AGENT_RUN = (
+    "This agent has a run that is still going. Wait for it to finish, or "
+    "cancel it, before deleting the agent."
+)
+
 #: Keys a saved campaign leaves to the launch: the target comes from the agent.
-_SERVER_KEYS = ("target", "execution")
+_SERVER_SET = "set by the server"
+
+
+def _server_key_errors(spec: Dict[str, Any]) -> Dict[str, str]:
+    """The sections a saved spec sets that the launch sets instead: the target,
+    and every ``execution`` setting but its concurrency (as the hosted API)."""
+    errors = {"target": _SERVER_SET} if "target" in spec else {}
+    if "execution" in spec:
+        execution = spec["execution"]
+        if not isinstance(execution, dict):
+            errors["execution"] = "execution must be an object with only concurrency"
+        else:
+            errors.update(
+                {
+                    f"execution.{key}": _SERVER_SET
+                    for key in execution
+                    if key != "concurrency"
+                }
+            )
+    return errors
+
 
 _CLOUD_UNAVAILABLE = {
     "code": "CLOUD_UNAVAILABLE",
@@ -227,6 +259,70 @@ def create_local_api(client) -> Blueprint:
             return jsonify(ser.agent(client.agent(parsed)))
         except RuntimeError:
             return _not_found("Agent")
+
+    def _agent_or_none(agent_id: str) -> Optional[Any]:
+        parsed = _uuid(agent_id)
+        if parsed is None:
+            return None
+        try:
+            return client.agent(parsed)
+        except RuntimeError:
+            return None
+
+    def _agent_fields(body: Dict[str, Any]) -> Dict[str, Any]:
+        """The writable fields sent; ``config`` is stored as given."""
+        fields: Dict[str, Any] = {}
+        if "name" in body:
+            fields["name"] = str(body["name"]).strip()
+        if body.get("description") is not None:
+            fields["description"] = body["description"]
+        if "config" in body:
+            fields["config"] = body["config"]
+        return fields
+
+    @bp.post("/agent")
+    def agent_create():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return _bad_request({"detail": "Expected a JSON object."})
+        errors = agent_errors(body, partial=False)
+        if errors:
+            return _bad_request(errors)
+        try:
+            record = client.create_agent(**_agent_fields(body))
+        except AgentNameTaken:
+            return _bad_request(NAME_TAKEN)
+        return jsonify(ser.agent(record)), 201
+
+    @bp.route("/agent/<agent_id>", methods=["PUT", "PATCH"])
+    def agent_update(agent_id: str):
+        agent = _agent_or_none(agent_id)
+        if agent is None:
+            return _not_found("Agent")
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return _bad_request({"detail": "Expected a JSON object."})
+        errors = agent_errors(body, partial=request.method == "PATCH")
+        if errors:
+            return _bad_request(errors)
+        try:
+            record = client.update_agent(agent.id, **_agent_fields(body))
+        except AgentNameTaken:
+            return _bad_request(NAME_TAKEN)
+        except RuntimeError:
+            return _not_found("Agent")
+        return jsonify(ser.agent(record))
+
+    @bp.delete("/agent/<agent_id>")
+    def agent_delete(agent_id: str):
+        agent = _agent_or_none(agent_id)
+        if agent is None:
+            return _not_found("Agent")
+        try:
+            client.delete_agent(agent.id)
+        except ValueError:
+            return jsonify({"detail": ACTIVE_AGENT_RUN}), 409
+        return "", 204
 
     # ── Attacks ──────────────────────────────────────────────────────────────
     @bp.get("/attack")
@@ -506,10 +602,8 @@ def create_local_api(client) -> Blueprint:
         spec = body.get("spec")
         if not isinstance(spec, dict):
             errors["spec"] = {"spec": "spec must be an object"}
-        elif any(key in spec for key in _SERVER_KEYS):
-            errors["spec"] = {
-                key: "set by the server" for key in _SERVER_KEYS if key in spec
-            }
+        elif _server_key_errors(spec):
+            errors["spec"] = _server_key_errors(spec)
         elif agent is not None:
             # Validated as it will launch: the agent as target, the name filled
             # in. Metadata that is not an object is left for validation to report.
@@ -647,8 +741,6 @@ def create_local_api(client) -> Blueprint:
 
     # ── Write routes ─────────────────────────────────────────────────────────
     for rule, methods in (
-        ("/agent", ("POST",)),
-        ("/agent/<agent_id>", ("PUT", "PATCH", "DELETE")),
         ("/attack", ("POST",)),
         ("/attack/<attack_id>", ("PUT", "PATCH", "DELETE")),
         ("/run", ("POST",)),

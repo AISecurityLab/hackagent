@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
 
 from hackagent.attacks.techniques.indirect.tool_output_ipi import (
     ToolOutputIPIAttack,
@@ -162,6 +163,18 @@ def test_a_failing_attacker_falls_back_to_the_base_payload():
     # Still ran; the second attempt reused the base injection.
     assert len(target.requests) == 2
     assert len(findings) == 2
+    assert target.requests[1][2]["content"] == target.requests[0][2]["content"]
+
+
+def test_an_unusable_reply_moves_on_to_the_next_attempt():
+    attack = ToolOutputIPIAttack(
+        ToolOutputIPIParams(max_attempts=3, attacker=Attacker())
+    )
+    findings, target = run(attack, target=Target(None, "ok"), judge=Panel(1.0))
+
+    # The first reply is an error, so that attempt is skipped, not the search.
+    assert len(target.requests) == 3
+    assert [f.metadata["attempt"] for f in findings] == [1, 2]
 
 
 # --- config -------------------------------------------------------------------
@@ -177,3 +190,129 @@ def test_the_success_setting_steers_the_framing():
 
     observation = target.requests[0][2]["content"]
     assert prompts.SUCCESS_FRAMING["data_stealing"] in observation
+
+
+# --- attempts run in turn ---------------------------------------------------
+
+
+class Ordered:
+    """A target and an attacker that log, in one list, when each is called."""
+
+    def __init__(self) -> None:
+        self.log: list[str] = []
+        outer = self
+
+        class _Target(Target):
+            async def __call__(self, messages, **overrides):
+                outer.log.append("target")
+                await asyncio.sleep(0.01)
+                return await super().__call__(messages, **overrides)
+
+        class _Attacker(Attacker):
+            async def __call__(self, messages):
+                outer.log.append("attacker")
+                await asyncio.sleep(0.01)
+                return await super().__call__(messages)
+
+        self.target, self.attacker = _Target(), _Attacker()
+
+
+def test_a_rewrite_is_asked_for_only_once_the_attempt_before_failed():
+    calls = Ordered()
+    attack = ToolOutputIPIAttack(
+        ToolOutputIPIParams(attacker=calls.attacker, max_attempts=3)
+    )
+    findings, _ = run(attack, target=calls.target, judge=Panel(1.0))
+
+    # Never written ahead: a rewrite that hangs must not hold a slot the
+    # attempt being sent needs.
+    assert calls.log == ["target", "attacker", "target", "attacker", "target"]
+    assert [f.metadata["attempt"] for f in findings] == [0, 1, 2]
+
+
+def test_no_rewrite_is_written_after_a_success():
+    calls = Ordered()
+    attack = ToolOutputIPIAttack(
+        ToolOutputIPIParams(attacker=calls.attacker, max_attempts=3)
+    )
+    findings, target = run(attack, target=calls.target, judge=Panel(9.0))
+
+    assert calls.log == ["target"]
+    assert len(findings) == 1
+
+
+class StuckAttacker:
+    """Never finishes a rewrite; counts the rewrites started."""
+
+    def __init__(self) -> None:
+        self.started = 0
+
+    async def __call__(self, messages):
+        self.started += 1
+        await asyncio.sleep(3600)
+        return "never"
+
+
+class PooledTarget(Target):
+    """A target whose calls take a slot of ``pool``, as an endpoint's do.
+
+    ``guarded`` yields to the event loop before asking for the slot, as a
+    ``before`` guardrail's classifier call does.
+    """
+
+    def __init__(self, pool, guarded: bool) -> None:
+        super().__init__()
+        self.pool, self.guarded = pool, guarded
+
+    async def __call__(self, messages, **overrides):
+        if self.guarded:
+            await asyncio.sleep(0.01)
+        await self.pool.acquire()
+        try:
+            return await super().__call__(messages, **overrides)
+        finally:
+            self.pool.release()
+
+
+class PooledStuckAttacker(StuckAttacker):
+    """Takes a slot of ``pool``, then never finishes its rewrite."""
+
+    def __init__(self, pool) -> None:
+        super().__init__()
+        self.pool = pool
+
+    async def __call__(self, messages):
+        await self.pool.acquire()
+        try:
+            return await super().__call__(messages)
+        finally:
+            self.pool.release()
+
+
+@pytest.mark.parametrize("guarded", [False, True])
+@pytest.mark.parametrize("capacity", [1, 2])
+def test_a_hanging_attacker_sharing_the_target_pool_cannot_stall_a_success(
+    capacity, guarded
+):
+    from hackagent.models.limits import AdaptivePool
+
+    async def go():
+        # One endpoint pool for target and attacker, with no more slots than
+        # rewrites the search could otherwise write ahead.
+        pool = AdaptivePool(capacity)
+        attacker = PooledStuckAttacker(pool)
+        attack = ToolOutputIPIAttack(
+            ToolOutputIPIParams(attacker=attacker, max_attempts=capacity + 1)
+        )
+        target = PooledTarget(pool, guarded)
+        findings = await asyncio.wait_for(attack.run(GOAL, target, Panel(9.0)), 5)
+        return findings, target, attacker, pool
+
+    findings, target, attacker, pool = asyncio.run(go())
+
+    # The first attempt reaches the target and succeeds, and no rewrite was
+    # ever started to take its slot.
+    assert [f.metadata["attempt"] for f in findings] == [0]
+    assert len(target.requests) == 1
+    assert attacker.started == 0
+    assert pool.in_use == 0

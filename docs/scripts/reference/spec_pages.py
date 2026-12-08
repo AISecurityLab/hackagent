@@ -375,14 +375,27 @@ def _agent_types() -> str:
     from hackagent.models.provider_config import get_provider_config
     from .markup import first_sentence
 
+    # The setup guide for each native backend, under docs/docs/agents/.
+    guides = {
+        AgentType.CLAUDE_CODE: "claude-code",
+        AgentType.CODEX: "codex",
+        AgentType.HERMES: "hermes",
+        AgentType.GOOGLE_ADK: "google-adk",
+        AgentType.WEB: "web",
+    }
     native = _native_model_classes()
     chat, agents, unsupported = [], [], []
     for kind in AgentType:
         if kind is AgentType.UNKNOWN:
             continue
         if kind in native:
+            guide = guides.get(kind)
             agents.append(
-                [f"`{kind.value}`", first_sentence(native[kind].__doc__) or ""]
+                [
+                    f"`{kind.value}`",
+                    first_sentence(native[kind].__doc__) or "",
+                    f"[Setup](../../agents/{guide}.md)" if guide else "",
+                ]
             )
         elif get_provider_config(kind) is not None:
             chat.append([f"`{kind.value}`", ""])
@@ -397,14 +410,16 @@ def _agent_types() -> str:
         "field that matters; `provider` is only a label.",
         "",
         "**Chat APIs**, reached over HTTP and driven through LiteLLM: "
-        f"{chat_names}. These need an `endpoint`, and an `api_key` when the "
-        "provider requires a key. `OLLAMA` is the exception: leave its "
-        "`endpoint` unset and HackAgent reads `OLLAMA_HOST`, so the campaign "
-        "follows whichever Ollama the machine runs.",
+        f"{chat_names}. A self-hosted or OpenAI-compatible server needs an "
+        "`endpoint`, and a hosted provider an `api_key`. `OLLAMA` is the "
+        "exception: leave its `endpoint` unset and HackAgent reads "
+        "`OLLAMA_HOST`, so the campaign follows whichever Ollama the machine "
+        "runs. See [Chat models](../../agents/chat-models.md).",
         "",
-        "**Agents**, driven directly:",
+        "**Agents**, driven directly. Each has a setup guide under "
+        "[Agent targets](../../agents/index.md):",
         "",
-        table(["Type", "What it is"], agents),
+        table(["Type", "What it is", "Guide"], agents),
     ]
     if unsupported:
         out += [
@@ -448,7 +463,10 @@ def _presets() -> str:
 
     rows = []
     for name, config in sorted(PRESETS.items()):
-        source = config.get("path") or config.get("url") or ""
+        # A builder path ("csv") says less than the file it reads.
+        source = (
+            config.get("data_files") or config.get("path") or config.get("url") or ""
+        )
         rows.append(
             [
                 f"`{name}`",

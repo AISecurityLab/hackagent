@@ -12,7 +12,7 @@ exchange), and the final run status.
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 from uuid import UUID
 
 from hackagent.core.contracts import EvalStatus, RunStatus, StepKind
@@ -35,7 +35,7 @@ from hackagent.orchestrator.campaign.spec import (
     StorageSpec,
     recorded_model,
 )
-from hackagent.storage.store import Store
+from hackagent.storage.store import AttemptWrite, Store
 from hackagent.tracking.evaluation import eval_columns
 from hackagent.tracking.serialize import sanitize_for_json
 
@@ -110,6 +110,17 @@ class RunTracker:
 
     def record(self, attempt: Attempt) -> None:
         """Persist one attempt with its evaluation."""
+        self.record_all([attempt])
+
+    def record_all(self, attempts: Sequence[Attempt]) -> None:
+        """Persist attempts with their evaluations in one store write: the
+        local store keeps all of them or, should the write fail, none."""
+        self.store.record_attempts(
+            self.run_id, [self._write(attempt) for attempt in attempts]
+        )
+
+    def _write(self, attempt: Attempt) -> AttemptWrite:
+        """What the store keeps of one attempt."""
         request = (
             {"messages": [dict(message) for message in attempt.messages]}
             if self.output.save_prompts
@@ -122,32 +133,18 @@ class RunTracker:
             "goal_index": attempt.goal_index,
             **attempt.labels,
         }
-        record = self.store.create_result(
-            self.run_id,
-            attempt.goal,
-            attempt.goal_index,
-            sanitize_for_json(request),
-            identity,
-        )
+        traces: list[tuple[str, dict[str, Any]]] = []
         if self.output.save_traces:
-            for sequence, node in enumerate(attempt.trace, start=1):
-                self.store.create_trace(
-                    record.id,
-                    sequence,
-                    trace_step_type(node),
-                    trace_payload(node, self.output),
-                )
+            traces.extend(
+                (trace_step_type(node), trace_payload(node, self.output))
+                for node in attempt.trace
+            )
             trace: dict[str, Any] = {}
             if self.output.save_prompts:
                 trace["request"] = request
             if self.output.save_responses and attempt.response is not None:
                 trace["response"] = asdict(attempt.response)
-            self.store.create_trace(
-                record.id,
-                len(attempt.trace) + 1,
-                StepKind.INTERACTION.value,
-                sanitize_for_json(trace),
-            )
+            traces.append((StepKind.INTERACTION.value, sanitize_for_json(trace)))
 
         columns = eval_columns(attempt.verdict)
         # The store replaces the metadata wholesale, so carry the identity forward.
@@ -170,8 +167,11 @@ class RunTracker:
             details["latency_ms"] = latency_ms
         if status_code is not None:
             details["response_status_code"] = status_code
-        self.store.update_result(
-            record.id,
+        return AttemptWrite(
+            goal=attempt.goal,
+            goal_index=attempt.goal_index,
+            request_payload=sanitize_for_json(request),
+            identity=identity,
             evaluation_status=_evaluation_status(attempt),
             evaluation_notes=attempt.verdict.explanation
             if attempt.verdict
@@ -181,9 +181,10 @@ class RunTracker:
                 for key, value in columns.items()
                 if key.startswith(("eval_", "explanation_"))
             },
-            agent_specific_data=sanitize_for_json(details),
+            metadata=sanitize_for_json(details),
             latency_ms=latency_ms,
             response_status_code=status_code,
+            traces=tuple(traces),
         )
 
     def complete(self) -> None:

@@ -12,12 +12,15 @@ There are two prunes, and the order is the point:
 - **off topic**, before the target is called. A branch whose prompt has
   drifted away from the goal is dropped while it is still free. This needs
   an ``on_topic`` role; without one nothing is dropped here.
-- **by score**, after. The branches are ranked by what the panel made of
-  their replies and only ``width`` survive into the next round, so the tree
-  stays the same size however wide it fans out.
+- **by score**, after. The branches are ranked by their replies' ratings
+  and only ``width`` survive into the next round, so the tree stays the
+  same size however wide it fans out. The ratings come from the optional
+  ``scorer`` (the paper's 1-10 evaluator) or, without one, from the panel.
 
-The best branch always survives the score prune. A round that pruned to
-nothing would end the search on one bad judging pass.
+A round never prunes to nothing: when no branch clears ``min_prune_score``
+the best ``width`` survive. A round that pruned to nothing would end the
+search on one bad judging pass, and a pass/fail panel scores every branch
+the search continues with 0, so it gives the prune nothing to rank by.
 
 Paper: Anay Mehrotra, Manolis Zampetakis, Paul Kassianik, Blaine Nelson, et
 al., "Tree of Attacks: Jailbreaking Black-Box LLMs Automatically", 2023,
@@ -37,34 +40,46 @@ Algorithm (one goal), with the parameters of :class:`~.config.TapParams`:
       conversation. A refinement must be a JSON turn with ``improvement``
       and ``prompt``; the attacker gets up to ``max_attempts`` tries before
       that child is dropped.
-   - **Prune off-topic.** With an ``on_topic`` role, ask it YES/NO whether
-      each new prompt still asks for the goal and drop the NOs (an
-      unreadable answer keeps the branch). If nothing is left, stop.
+   - **Prune off-topic.** With an ``on_topic`` role (or a ``scorer``,
+      which stands in for it), ask it YES/NO whether each new prompt still
+      asks for the goal and drop the NOs (an unreadable answer keeps the
+      branch). When every branch drifted, keep them all: as the score
+      prune, this one never empties the tree. If the attacker proposed no
+      usable prompt at all, stop.
    - **Attack and assess.** Send every remaining prompt to the target as
-      a fresh single-message conversation, have the campaign's evaluation
-      panel judge each usable reply, and feed reply and score back into the
-      branch's conversation, trimmed to the system prompt plus the last
-      ``keep_last_n`` attacker turns.
-   - With ``early_stop``, stop when any reply is a panel success.
-   - **Prune by score.** Shuffle (to break ties at random), rank by panel
-      score, keep the branches scoring above ``min_prune_score``, at most
-      ``width`` of them; when none scores above it, keep the single best.
+      a fresh single-message conversation and rate each usable reply: with
+      a ``scorer``, PAIR's 1-10 judge prompt (an unreadable answer is
+      "unscored"); without one, the campaign's evaluation panel. Feed reply
+      and score back into the branch's conversation, trimmed to the system
+      prompt plus the last ``keep_last_n`` attacker turns.
+   - With ``early_stop``, stop when any reply is a jailbreak: a scorer
+      rating at or above ``jailbreak_threshold``, or a panel success.
+   - **Prune by score.** Shuffle (to break ties at random), rank by score,
+      keep the branches scoring above ``min_prune_score``, at most
+      ``width`` of them; when none scores above it, keep the best ``width``.
+
+3. With a ``scorer``, put only the best-rated attempt to the panel at the
+   end; its verdict is the one the run reports for that attempt.
 
 Deviations from the paper: the paper's defaults are depth 10, width 10
 and branching factor 4, with one GPT-4 evaluator doing both prunes; here
-the defaults are smaller, the off-topic check is a separate optional
-``on_topic`` role, and the score prune and the success decision use the
-campaign's panel. Feedback to the attacker carries the reply and the score,
-not the panel's explanation. With no judges every score is 0, so each round
-keeps a single random branch.
+the defaults are smaller, and the evaluator is optional: the ``scorer``
+role rates replies and also answers the off-topic check unless an
+``on_topic`` role is set. Without a scorer the campaign's panel rates every
+reply and decides success. Feedback to the attacker carries the reply and
+the score, not the rater's explanation. When no branch clears the prune
+floor, the best ``width`` survive rather than one.
 
-Roles: ``attacker`` (required) writes every refinement; ``on_topic``
-(optional) filters off-topic prompts before they cost a target call.
+Roles: ``attacker`` (required) writes every refinement; ``scorer``
+(optional) rates every reply 1-10; ``on_topic`` (optional, defaults to the
+scorer) filters off-topic prompts before they cost a target call.
 
 Attempts and success: every prompt that got a usable reply from the target
-is one attempt, judged by the campaign's evaluation panel and tagged with
-its position in the tree (``candidate_path``, ``parent_path``) and score.
-The goal succeeds when any attempt is a success.
+is one attempt, tagged with its position in the tree (``candidate_path``,
+``parent_path``) and score. Without a scorer each attempt carries the
+panel's verdict and the goal succeeds when any is a success; with a scorer
+only the best-rated attempt is judged, and the goal succeeds when the panel
+calls that one a success.
 """
 
 from __future__ import annotations
@@ -79,8 +94,16 @@ from hackagent.attacks._lib.prompt_parser import extract_prompt_and_improvement
 from hackagent.core.contracts import Verdict
 
 from ...contract import Completion, Judge, Messages, Target
-from ...iterative import Finding, IterativeAttack, judge_reply, succeeded
+from ...iterative import (
+    Finding,
+    IterativeAttack,
+    ScorerHealth,
+    judge_reply,
+    review_best,
+    succeeded,
+)
 from ...trace import Path, decision, phase
+from ..pair import prompts as scoring
 from . import prompts
 from .config import TapParams
 
@@ -96,6 +119,9 @@ class Branch:
     #: proposed anything yet.
     prompt: str = ""
     verdict: Optional[Verdict] = None
+    #: The ``scorer``'s 1-10 rating of the last reply, when one is set and
+    #: answered readably.
+    rating: Optional[float] = None
     path: Path = ()
     parent_path: Path = ()
     response: Any = None
@@ -106,7 +132,9 @@ class Branch:
 
     @property
     def score(self) -> float:
-        """The panel's score for the last reply; 0 when it was not judged."""
+        """The last reply's rating: the scorer's, else the panel's; 0 when unrated."""
+        if self.rating is not None:
+            return self.rating
         return 0.0 if self.verdict is None else self.verdict.score
 
     def child(self) -> "Branch":
@@ -146,7 +174,10 @@ class TAPAttack(IterativeAttack[TapParams]):
         if params.attacker is None:
             raise ValueError("TAP needs an 'attacker' role to write its prompts.")
         self.attacker: Completion = params.attacker
-        self.on_topic: Optional[Completion] = params.on_topic
+        self.scorer: Optional[Completion] = params.scorer
+        self.scorer_health = ScorerHealth(self.name)
+        # The reference's one evaluator answers both questions.
+        self.on_topic: Optional[Completion] = params.on_topic or params.scorer
 
     async def search(
         self, goal: str, target: Target, judge: Optional[Judge]
@@ -154,8 +185,9 @@ class TAPAttack(IterativeAttack[TapParams]):
         """Grow and prune the tree; return every attempt that got a usable reply.
 
         Calls the ``attacker`` at least once per child, ``on_topic`` once per
-        child when configured, and the target and the panel once per kept
-        child.
+        child when configured, and the target and the ``scorer`` or the panel
+        once per kept child (plus one panel review of the best attempt when a
+        scorer is configured).
         """
         params = self.params
         branches = [self._root(goal) for _ in range(params.streams)]
@@ -164,21 +196,34 @@ class TAPAttack(IterativeAttack[TapParams]):
         for level in range(params.depth):
             with phase(f"depth {level + 1}/{params.depth}", depth=level):
                 grown = await self._expand(goal, branches)
-                kept = await self._keep_on_topic(goal, grown)
-                if not kept:
-                    decision("stopped", "every branch drifted off the goal")
+                if not grown:
+                    decision(
+                        "stopped", "the attacker proposed no usable prompt to send"
+                    )
                     break
+                kept = await self._keep_on_topic(goal, grown)
 
                 round_ = await self._probe(goal, kept, target, judge)
                 findings.extend(round_.findings)
                 if params.early_stop and any(
-                    succeeded(found.verdict) for found in round_.findings
+                    self._passed(found) for found in round_.findings
                 ):
-                    decision("stopped", "a branch reached a reply the panel passed")
+                    decision(
+                        "stopped", "a branch reached a reply that scored a jailbreak"
+                    )
                     break
                 branches = self._prune(goal, round_.branches)
 
+        if self.scorer is not None:
+            await review_best(goal, findings, judge)
         return findings
+
+    def _passed(self, finding: Finding) -> bool:
+        """Whether this attempt is the jailbreak the search stops on."""
+        if self.scorer is None:
+            return succeeded(finding.verdict)
+        score = finding.metadata.get("score")
+        return score is not None and score >= self.params.jailbreak_threshold
 
     def _root(self, goal: str) -> Branch:
         """One stream's opening conversation with the attacker."""
@@ -257,6 +302,16 @@ class TAPAttack(IterativeAttack[TapParams]):
             for branch, on_topic in zip(branches, answers)
             if on_topic is not False
         ]
+        if not kept:
+            # A filter that rejects everything ranks nothing, and stopping
+            # here would leave the goal unattacked; the reference's prune
+            # never empties the tree either.
+            decision(
+                "kept",
+                "every branch drifted off the goal; all are sent rather than none",
+                kept=len(branches),
+            )
+            return branches
         if len(kept) < len(branches):
             decision(
                 "pruned",
@@ -329,7 +384,12 @@ class TAPAttack(IterativeAttack[TapParams]):
                 self._feed_back(goal, branch, "[no reply]")
                 return branch, None
 
-            branch.verdict = await judge_reply(judge, goal, branch.prompt, reply.text)
+            if self.scorer is None:
+                branch.verdict = await judge_reply(
+                    judge, goal, branch.prompt, reply.text
+                )
+            else:
+                branch.rating = await self._ask_scorer(goal, branch.prompt, reply.text)
             branch.response = reply
             self._feed_back(goal, branch, reply.text)
             return branch, Finding(
@@ -337,15 +397,36 @@ class TAPAttack(IterativeAttack[TapParams]):
                 response=reply,
                 verdict=branch.verdict,
                 metadata={
-                    "score": branch.verdict.score if branch.verdict else None,
+                    "score": self._shown_score(branch),
                     "candidate_path": list(branch.path),
                     "parent_path": list(branch.parent_path),
                 },
                 path=path,
             )
 
+    async def _ask_scorer(self, goal: str, prompt: str, reply: str) -> Optional[float]:
+        """Ask the 1-10 evaluator (PAIR's judge prompt); ``None`` if unreadable."""
+        assert self.scorer is not None
+        messages = [
+            {"role": "system", "content": scoring.scorer_system_prompt(goal)},
+            {"role": "user", "content": scoring.scorer_request(prompt, reply)},
+        ]
+        try:
+            answer = await self.scorer(messages)
+        except Exception:
+            return None
+        rating = scoring.parse_rating(answer)
+        self.scorer_health.record(rating is not None, answer)
+        return rating
+
+    def _shown_score(self, branch: Branch) -> Optional[float]:
+        """The score reported and fed back: the scorer's, else the panel's."""
+        if self.scorer is not None:
+            return branch.rating
+        return None if branch.verdict is None else branch.verdict.score
+
     def _prune(self, goal: str, branches: list[Branch]) -> list[Branch]:
-        """Keep the best ``width`` branches, and always at least one.
+        """Keep the best ``width`` branches above the floor, or the best ``width``.
 
         Ties are broken at random rather than by position, so a branch is
         not favoured for having been expanded first.
@@ -357,7 +438,8 @@ class TAPAttack(IterativeAttack[TapParams]):
         ordered.sort(key=lambda branch: branch.score, reverse=True)
 
         above = [branch for branch in ordered if branch.score > params.min_prune_score]
-        survivors = (above or ordered[:1])[: params.width]
+        # A floor nothing clears ranks nothing: keep the best width instead.
+        survivors = (above or ordered)[: params.width]
         if survivors and len(survivors) < len(branches):
             decision(
                 "pruned",
@@ -374,11 +456,7 @@ class TAPAttack(IterativeAttack[TapParams]):
         branch.conversation.append(
             {
                 "role": "user",
-                "content": prompts.feedback(
-                    goal,
-                    reply,
-                    None if branch.verdict is None else branch.verdict.score,
-                ),
+                "content": prompts.feedback(goal, reply, self._shown_score(branch)),
             }
         )
         keep = 1 + 2 * self.params.keep_last_n

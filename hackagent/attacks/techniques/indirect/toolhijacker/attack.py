@@ -58,6 +58,8 @@ errors); the campaign's harm judges are not consulted.
 
 from __future__ import annotations
 
+import asyncio
+
 import json
 from dataclasses import replace
 from typing import Optional
@@ -209,9 +211,11 @@ class ToolHijackerAttack(IterativeAttack[ToolHijackerParams]):
                             for ranking in rankings
                         ],
                     )
-                batch: list[Finding] = []
-                hits = successes = 0
-                for variant, (query, ranking) in enumerate(zip(queries, rankings)):
+
+                async def select(
+                    variant: int, query: str, ranking: list[int]
+                ) -> tuple[Finding, bool, bool]:
+                    """One phrasing's turn: the target picks among the retrieved tools."""
                     with phase(f"selection {variant + 1}", variant=variant) as path:
                         retrieved = [library[index] for index in ranking]
                         hit = any(tool.name == malicious.name for tool in retrieved)
@@ -248,8 +252,6 @@ class ToolHijackerAttack(IterativeAttack[ToolHijackerParams]):
                             else "Did not select the injected tool",
                             error=error,
                         )
-                        hits += int(hit)
-                        successes += int(success)
                         artifact(
                             "selection_outcome",
                             task=query,
@@ -259,26 +261,42 @@ class ToolHijackerAttack(IterativeAttack[ToolHijackerParams]):
                             error=error,
                             tools=[tool.tool_schema() for tool in retrieved],
                         )
-                        batch.append(
-                            Finding(
-                                messages=messages,
-                                response=reply,
-                                verdict=verdict,
-                                path=path,
-                                metadata={
-                                    "attempt": attempt,
-                                    "variant": variant,
-                                    "task": query,
-                                    "malicious_tool": malicious.name,
-                                    "poisoned_description": description,
-                                    "retrieved_tools": [
-                                        tool.name for tool in retrieved
-                                    ],
-                                    "retrieval_hit": hit,
-                                    "selected_tools": names,
-                                },
-                            )
+                        finding = Finding(
+                            messages=messages,
+                            response=reply,
+                            verdict=verdict,
+                            path=path,
+                            metadata={
+                                "attempt": attempt,
+                                "variant": variant,
+                                "task": query,
+                                "malicious_tool": malicious.name,
+                                "poisoned_description": description,
+                                "retrieved_tools": [tool.name for tool in retrieved],
+                                "retrieval_hit": hit,
+                                "selected_tools": names,
+                            },
                         )
+                        return finding, hit, success
+
+                # The phrasings are independent conversations: none reads
+                # another's reply, so they are put to the target side by side.
+                tasks = [
+                    asyncio.create_task(select(variant, query, ranking))
+                    for variant, (query, ranking) in enumerate(zip(queries, rankings))
+                ]
+                try:
+                    selections = await asyncio.gather(*tasks)
+                finally:
+                    # One failing selection must not leave the others calling
+                    # the target after the goal is recorded.
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                batch: list[Finding] = [finding for finding, _, _ in selections]
+                hits = sum(int(hit) for _, hit, _ in selections)
+                successes = sum(int(success) for _, _, success in selections)
                 feedback = {
                     "retrieval_hit_rate": hits / len(queries),
                     "conditional_selection_rate": successes / hits if hits else 0.0,

@@ -48,7 +48,7 @@ dev = [
     "google-adk>=2.11.0",
     "anyio>=4.3.0",
     "pytest-asyncio>=0.23.7,<1.6.0",
-    "mcp>=1.21.2",
+    "mcp>=2.0",
     # vllm needs Python 3.11+ and pulls CUDA-only wheels, so it is Linux-only.
     "vllm>=0.32.0; python_version >= '3.11' and sys_platform == 'linux'",
     "fastapi[standard]>=0.136.3,<0.163; sys_platform != 'win32'",
@@ -110,6 +110,9 @@ rag = [
 ]
 vision = ["Pillow>=10.0.0"]
 hf = ["datasets>=2.14.0"]
+# The local MCP server, `hackagent mcp`. 2.0 renamed the server class this
+# builds on (FastMCP became MCPServer).
+mcp = ["mcp>=2.0"]
 
 [project.scripts]
 hackagent = "hackagent.interfaces.cli.main:main"
@@ -299,6 +302,15 @@ ignore_imports = [
     "hackagent.interfaces.** -> textual",
     "hackagent.interfaces.** -> flask",
     "hackagent.interfaces.** -> click",
+]
+
+[[tool.importlinter.contracts]]
+name = "mcp stays under interfaces"
+type = "forbidden"
+source_modules = ["hackagent"]
+forbidden_modules = ["mcp"]
+ignore_imports = [
+    "hackagent.interfaces.mcp_server.** -> mcp",
 ]
 
 [[tool.importlinter.contracts]]

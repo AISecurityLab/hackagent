@@ -7,6 +7,7 @@ from typing import Any, Optional, Union
 import httpx
 from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator
 
+from hackagent.storage._http.encoding import encode_request_bodies
 from hackagent.storage._http.retry import RetryPolicy
 
 
@@ -172,6 +173,10 @@ class AuthenticatedClient(BaseModel):
         proxies httpx mounts from the environment), so a dropped request that is safe to repeat is sent again. The
         ``httpx.AsyncClient`` is left as it is.
 
+    Every transport of the ``httpx.Client`` also sends a JSON request body base64-encoded (see
+    ``hackagent.storage._http.encoding``), under the retry, so each try sends the same encoded body. The
+    ``httpx.AsyncClient`` sends plain JSON.
+
 
     Attributes:
         raise_on_unexpected_status: Whether or not to raise an errors.UnexpectedStatus if the API returns a
@@ -260,6 +265,7 @@ class AuthenticatedClient(BaseModel):
                 follow_redirects=self.follow_redirects,
                 **self.httpx_args,
             )
+            encode_request_bodies(self._client)
             if self.retry is not None:
                 self.retry.install(self._client)
         return self._client

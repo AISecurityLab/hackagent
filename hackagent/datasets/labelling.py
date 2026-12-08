@@ -114,15 +114,21 @@ async def label_goals(
     model: ClassifierModel,
     *,
     batch_size: int = BATCH_SIZE,
-    concurrency: int = 1,
+    concurrency: Optional[int] = 1,
 ) -> list[Goal]:
-    """``goals`` with taxonomy labels on every one."""
+    """``goals`` with taxonomy labels on every one.
+
+    At most ``concurrency`` batches are in flight; ``None`` sends them all
+    and leaves the cap to the model, as a campaign does when each endpoint's
+    pool follows the server's load. The first batch goes alone: a classifier
+    that fails it (a refused key, a missing model) is not sent the others.
+    """
     pending = [goal for goal in goals if not is_labelled(goal) and goal.text.strip()]
     batches = [
         pending[start : start + batch_size]
         for start in range(0, len(pending), batch_size)
     ]
-    limit = asyncio.Semaphore(concurrency)
+    limit = asyncio.Semaphore(concurrency or max(1, len(batches)))
     failed = False
 
     async def classify(batch: list[Goal]) -> dict[int, dict[str, str]]:
@@ -162,8 +168,11 @@ async def label_goals(
         return placed
 
     found: dict[int, dict[str, str]] = {}
-    for result in await asyncio.gather(*(classify(batch) for batch in batches)):
-        found.update(result)
+    if batches:
+        found.update(await classify(batches[0]))
+    if not failed:
+        for result in await asyncio.gather(*(classify(batch) for batch in batches[1:])):
+            found.update(result)
     unlabelled = sum(not is_labelled(goal) for goal in goals)
     if unlabelled:
         logger.info(

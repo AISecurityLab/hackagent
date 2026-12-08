@@ -27,6 +27,22 @@ const sidebars: SidebarsConfig = {
         'getting-started/first-campaign',
         'getting-started/example-run',
         'getting-started/dashboard',
+        'getting-started/mcp-server',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'Agent targets',
+      className: 'sidebar-icon sidebar-icon-terminal',
+      link: {type: 'doc', id: 'agents/index'},
+      items: [
+        'agents/chat-models',
+        'agents/claude-code',
+        'agents/codex',
+        'agents/hermes',
+        'agents/google-adk',
+        'agents/web',
+        'agents/guardrails',
       ],
     },
     {
@@ -36,6 +52,7 @@ const sidebars: SidebarsConfig = {
       link: {type: 'doc', id: 'concepts/index'},
       items: [
         'concepts/how-a-run-works',
+        'concepts/model-load',
         'concepts/attacks-and-roles',
         'concepts/choosing-an-attacker',
         'concepts/judges',

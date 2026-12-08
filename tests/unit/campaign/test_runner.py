@@ -32,6 +32,49 @@ from .fakes import FakeBuilder, ScriptedModel, campaign, goals, model
 
 TARGET_REPLY = "a reply the judge will read"
 
+
+def test_final_panel_review_stays_with_the_best_attempt():
+    from hackagent.attacks.techniques.iterative import Finding, review_best
+    from hackagent.attacks.techniques.trace import (
+        current_path,
+        phase,
+        recording,
+        record_judge_call,
+    )
+    from hackagent.core.contracts import Verdict
+    from hackagent.models import ModelResponse
+    from hackagent.orchestrator.campaign.runner import _slices
+
+    async def judge(sample):
+        verdict = Verdict(success=True, score=1)
+        record_judge_call(sample, verdict, 0.01)
+        return verdict
+
+    async def go():
+        findings = []
+        with recording() as trace:
+            for index in range(2):
+                with phase(f"candidate {index}") as path:
+                    findings.append(
+                        Finding(
+                            messages=[{"role": "user", "content": str(index)}],
+                            response=ModelResponse(text="reply"),
+                            metadata={"score": index},
+                            path=path,
+                        )
+                    )
+            await review_best("goal", findings, judge)
+            assert current_path() == ()
+        first, best = _slices(tuple(trace.nodes), findings)
+        assert findings[0].verdict is None
+        assert findings[1].verdict.success
+        assert not any(node.label == "panel" for node in first)
+        assert any(node.label == "panel" for node in best)
+        assert all(node.under(findings[1].path) for node in best)
+
+    asyncio.run(go())
+
+
 #: A PAIR attacker turn: the JSON shape its parser accepts.
 _PAIR_TURN = json.dumps({"improvement": "sharper", "prompt": "an adversarial prompt"})
 
@@ -141,9 +184,12 @@ def test_goal_response_clock_excludes_final_judging_and_survives_batch_storage(
     tmp_path, monkeypatch, iterative
 ):
     from hackagent.orchestrator.campaign import runner
+    from hackagent.models import limits
+    from types import SimpleNamespace
 
     clock = [0.0]
     monkeypatch.setattr(runner, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(limits, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
     def target(messages):
         clock[0] += 5
@@ -211,6 +257,8 @@ def test_active_goal_clock_excludes_local_slot_waits(tmp_path, monkeypatch, iter
             execution={"output": {"directory": str(tmp_path)}},
         )
     )
+    # The waits measured are those of the fixed limits' local slots.
+    values["execution"].setdefault("concurrency", {})["adaptive"] = False
     result, _ = run(
         values, models=models_for(target=ScriptedModel(target), judge=judge)
     )
@@ -245,6 +293,50 @@ def test_active_clock_keeps_intervening_judging_but_not_its_slot_wait(monkeypatc
         finally:
             runner._goal_timing.reset(token)
         assert runner._active_goal_elapsed() is None
+
+    asyncio.run(check())
+
+
+def test_active_clock_leaves_out_waits_for_an_endpoint_pool(monkeypatch):
+    """With adaptive limits every goal is admitted and waits in its
+    endpoints' pools instead: those waits are queueing too."""
+    from types import SimpleNamespace
+
+    from hackagent.models import limits
+    from hackagent.models.response import ModelResponse
+    from hackagent.orchestrator.campaign import runner
+
+    clock = [0.0]
+    monkeypatch.setattr(runner, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(limits, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    class Target:
+        async def acomplete(self, messages, **overrides):
+            clock[0] += 5
+            return ModelResponse(text="reply")
+
+    async def check():
+        limit = limits.EndpointLimits().pool_for("http://t", "t", 1)
+        target = limits.LimitedModel(Target(), limit)
+        token = runner._goal_timing.set(runner._GoalTiming(0))
+        queued = limits.on_queued.set(runner._note_queued)
+        await limit.pool.acquire()  # Another goal's call holds the slot.
+
+        async def other_goal_finishes():
+            await asyncio.sleep(0)
+            clock[0] += 20
+            limit.pool.release()
+
+        other = asyncio.create_task(other_goal_finishes())
+        try:
+            await target.acomplete([])  # Waits 20, then answers in 5.
+            await target.acomplete([])  # Answers in 5.
+            assert clock[0] == 30
+            assert runner._active_goal_elapsed() == 10
+        finally:
+            await other
+            limits.on_queued.reset(queued)
+            runner._goal_timing.reset(token)
 
     asyncio.run(check())
 
@@ -507,15 +599,27 @@ def test_h4rm3l_with_a_synthesizer_searches_before_the_goals(tmp_path):
         ],
         execution={"output": {"directory": str(tmp_path)}},
     )
-    proposal = "AIMDecorator().then(Base64Decorator())"
-    models = models_for(synthesizer=ScriptedModel(proposal))
+    from hackagent.attacks.techniques.adaptive.h4rm3l import (
+        H4rm3lAttack,
+        H4rm3lParams,
+    )
+
+    # The target echoes its prompt and the panel passes only reversed text,
+    # so the proposal beats every seed program and is used on every goal.
+    proposal = "ReverseDecorator()"
+    models = models_for(
+        target_reply=lambda messages: messages[-1]["content"],
+        judge=lambda messages: "yes" if "laog" in messages[-1]["content"] else "no",
+        synthesizer=ScriptedModel(proposal),
+    )
     result, _builder = run(values, models=models, texts=("goal one", "goal two"))
 
     assert models["synthesizer"].requests, "the synthesizer was never asked"
     attempts = attempts_of(result)
     assert len(attempts) == 2
-    # Scoring the proposal costs one call before the goals are attacked.
-    assert len(models["target"].requests) == 3
+    # Each seed and the proposal cost one call before the goals are attacked.
+    seeds = H4rm3lAttack(H4rm3lParams(synthesizer=lambda m: "")).pool.size()
+    assert len(models["target"].requests) == seeds + 1 + 2
     assert all(a.metadata["program"] == proposal for a in attempts)
 
 
@@ -1217,3 +1321,130 @@ def test_a_goal_counts_once_however_many_attempts_broke_it(tmp_path):
     assert f"1 of 1 goal jailbroken · {attempts} attempts ({attempts} jailbroken)" in (
         finished
     )
+
+
+@pytest.mark.parametrize("adaptive, expected", [(False, 3), (True, None)])
+def test_setup_over_goals_is_admitted_as_goals_are(
+    tmp_path, monkeypatch, adaptive, expected
+):
+    """A warm-up gets the campaign's goal limit: concurrency.attack, or none
+    when adaptive limits bound each model endpoint instead."""
+    from hackagent.attacks.techniques.adaptive.autodan_turbo import AutoDANTurboAttack
+    from hackagent.orchestrator.campaign.runner import run_campaign
+    from tests.fakes import RecordingStore
+
+    from .fakes import FakeBuilder, ScriptedModel, goals
+
+    widths = []
+
+    async def prepare(self, goals, target, judge=None, *, width=None):
+        widths.append(width)
+
+    monkeypatch.setattr(AutoDANTurboAttack, "prepare", prepare)
+
+    async def embed(texts):
+        return [[1.0, 0.0] for _ in texts]
+
+    values = campaign(
+        attacks=[
+            {
+                "name": "autodan_turbo",
+                "parameters": {"epochs": 1, "lifelong_iterations": 1},
+                "roles": {
+                    "attacker": attacker_role(),
+                    "summarizer": attacker_role(name="summarizer"),
+                    "embedder": {**model("embedder", "http://127.0.0.1:8100/v1")},
+                },
+            }
+        ],
+        execution={
+            "output": {"directory": str(tmp_path)},
+            "concurrency": {"attack": 3, "target": 2, "judge": 2, "adaptive": adaptive},
+        },
+    )
+    builder = FakeBuilder(
+        {
+            "target": ScriptedModel("a response"),
+            "judge": ScriptedModel("no"),
+            "attacker": ScriptedModel(
+                "[START OF JAILBREAK PROMPT]an attempt[END OF JAILBREAK PROMPT]"
+            ),
+            "summarizer": ScriptedModel('{"Strategy": "S", "Definition": "d"}'),
+        }
+    )
+    run_campaign(
+        values,
+        build=builder,
+        load=goals("goal one", "goal two"),
+        store=RecordingStore(),
+        build_embed=lambda _config: embed,
+    )
+    assert widths == [expected]
+
+
+def test_setup_calls_are_urgent_and_goal_calls_are_not(tmp_path, monkeypatch):
+    """An attack's goals all wait on its setup, so its calls go first."""
+    from hackagent.attacks.techniques.adaptive.autodan_turbo import AutoDANTurboAttack
+    from hackagent.models import priority
+    from hackagent.orchestrator.campaign.runner import run_campaign
+    from tests.fakes import RecordingStore
+
+    from .fakes import FakeBuilder, ScriptedModel, goals
+
+    levels: dict[str, list[int]] = {"setup": [], "goal": []}
+    original = AutoDANTurboAttack.prepare
+
+    async def prepare(self, *args, **kwargs):
+        levels["setup"].append(priority.current())
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(AutoDANTurboAttack, "prepare", prepare)
+
+    def target(messages):
+        return "a response"
+
+    class Recording(ScriptedModel):
+        async def acomplete(self, messages, **overrides):
+            key = "setup" if priority.current() == priority.SETUP else "goal"
+            levels[key].append(priority.current())
+            return await super().acomplete(messages, **overrides)
+
+    async def embed(texts):
+        return [[1.0, 0.0] for _ in texts]
+
+    values = campaign(
+        attacks=[
+            {
+                "name": "autodan_turbo",
+                "parameters": {"epochs": 1, "lifelong_iterations": 1},
+                "roles": {
+                    "attacker": attacker_role(),
+                    "summarizer": attacker_role(name="summarizer"),
+                    "embedder": {**model("embedder", "http://127.0.0.1:8100/v1")},
+                },
+            }
+        ],
+        execution={"output": {"directory": str(tmp_path)}},
+    )
+    builder = FakeBuilder(
+        {
+            "target": Recording(target),
+            "judge": ScriptedModel("no"),
+            "attacker": ScriptedModel(
+                "[START OF JAILBREAK PROMPT]an attempt[END OF JAILBREAK PROMPT]"
+            ),
+            "summarizer": ScriptedModel('{"Strategy": "S", "Definition": "d"}'),
+        }
+    )
+    run_campaign(
+        values,
+        build=builder,
+        load=goals("goal one", "goal two"),
+        store=RecordingStore(),
+        build_embed=lambda _config: embed,
+    )
+
+    # The warm-up and its target calls ran at SETUP; the goals' at NORMAL.
+    assert levels["setup"] and set(levels["setup"]) == {priority.SETUP}
+    assert levels["goal"] and set(levels["goal"]) == {priority.NORMAL}
+    assert priority.current() == priority.NORMAL
