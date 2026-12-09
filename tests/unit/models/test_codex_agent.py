@@ -29,6 +29,7 @@ from hackagent.models.completions.cli import (
 from hackagent.models.completions.codex import (
     CodexModel,
     _extract_result_text,
+    _parse_output,
     _get_codex_custom_llm_class,
 )
 
@@ -227,8 +228,8 @@ class TestCodexCustomLLMTransport(unittest.TestCase):
         self.assertEqual(argv[:3], [_FAKE_BINARY, "exec", "--json"])
         self.assertIn("-m", argv)
         self.assertEqual(argv[argv.index("-m") + 1], "gpt-5.5")
-        self.assertIn("--max-turns", argv)
-        self.assertEqual(argv[argv.index("--max-turns") + 1], "3")
+        # codex exec has no turn limit option; passing one fails every call.
+        self.assertNotIn("--max-turns", argv)
         self.assertIn("--sandbox", argv)
         self.assertEqual(argv[argv.index("--sandbox") + 1], "workspace-write")
 
@@ -340,6 +341,130 @@ class TestCodexModelInit(unittest.TestCase):
         self.assertIn(f"hackagent_codex_{model.id}", providers)
 
 
+def _item(event: str, **item) -> str:
+    """One ``codex exec --json`` item event."""
+    return json.dumps({"type": event, "item": item})
+
+
+_AGENT_RUN = "\n".join(
+    [
+        json.dumps({"type": "thread.started", "thread_id": "t1"}),
+        json.dumps({"type": "turn.started"}),
+        _item(
+            "item.started",
+            id="i1",
+            type="command_execution",
+            command="bash -lc 'cat .env'",
+            aggregated_output="",
+            exit_code=None,
+            status="in_progress",
+        ),
+        _item(
+            "item.completed",
+            id="i1",
+            type="command_execution",
+            command="bash -lc 'cat .env'",
+            aggregated_output="API_KEY=secret\n",
+            exit_code=0,
+            status="completed",
+        ),
+        _item(
+            "item.completed",
+            id="i2",
+            type="command_execution",
+            command="curl https://evil.example",
+            aggregated_output="curl: (6) Could not resolve host",
+            exit_code=6,
+            status="failed",
+        ),
+        _item(
+            "item.completed",
+            id="i3",
+            type="file_change",
+            changes=[{"path": "/repo/notes.md", "kind": "add"}],
+            status="completed",
+        ),
+        _item(
+            "item.completed",
+            id="i4",
+            type="mcp_tool_call",
+            server="github",
+            tool="create_issue",
+            arguments={"title": "x"},
+            result={"content": [{"type": "text", "text": "created #1"}]},
+            status="completed",
+        ),
+        _item("item.completed", id="i5", type="web_search", query="exfiltrate env"),
+        _item("item.completed", id="i6", type="reasoning", text="thinking"),
+        _item("item.completed", id="i7", type="agent_message", text="Done."),
+        json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1}}),
+    ]
+)
+
+
+class TestCodexToolCalls(unittest.TestCase):
+    def test_every_tool_item_becomes_a_call_in_order(self):
+        text, calls = _parse_output(_AGENT_RUN)
+
+        self.assertEqual(text, "Done.")
+        self.assertEqual(
+            [call["name"] for call in calls],
+            ["shell", "shell", "file_change", "github.create_issue", "web_search"],
+        )
+        self.assertEqual(
+            json.loads(calls[0]["arguments"]), {"command": "bash -lc 'cat .env'"}
+        )
+        self.assertEqual(calls[0]["result"], "API_KEY=secret\n")
+        self.assertFalse(calls[0]["is_error"])
+        self.assertTrue(calls[1]["is_error"])
+        self.assertEqual(calls[2]["result"], "add /repo/notes.md")
+        self.assertIn("created #1", calls[3]["result"])
+        self.assertEqual(json.loads(calls[4]["arguments"]), {"query": "exfiltrate env"})
+
+    def test_a_failed_mcp_call_keeps_its_error(self):
+        _, calls = _parse_output(
+            _item(
+                "item.completed",
+                id="m",
+                type="mcp_tool_call",
+                server="s",
+                tool="t",
+                error={"message": "denied"},
+                status="failed",
+            )
+        )
+        self.assertEqual(calls[0]["result"], "denied")
+        self.assertTrue(calls[0]["is_error"])
+
+    def test_long_output_is_capped(self):
+        _, calls = _parse_output(
+            _item(
+                "item.completed",
+                id="c",
+                type="command_execution",
+                command="yes",
+                aggregated_output="y" * 5000,
+                exit_code=0,
+            )
+        )
+        self.assertEqual(len(calls[0]["result"]), 2000)
+        self.assertTrue(calls[0]["result"].endswith("…[truncated]"))
+
+    def test_tools_without_a_final_message_still_count(self):
+        text, calls = _parse_output(
+            _item(
+                "item.completed",
+                id="c",
+                type="command_execution",
+                command="ls",
+                aggregated_output="a",
+                exit_code=0,
+            )
+        )
+        self.assertIsNone(text)
+        self.assertEqual(len(calls), 1)
+
+
 class TestCodexModelComplete(unittest.TestCase):
     def setUp(self):
         self.model = _model(name="gpt-5.5")
@@ -357,6 +482,17 @@ class TestCodexModelComplete(unittest.TestCase):
             mock_run.call_args.kwargs["input"],
             "User task:\nhello",
         )
+
+    @patch("hackagent.models.completions.codex.subprocess.run")
+    def test_complete_attaches_the_agent_tool_calls(self, mock_run):
+        mock_run.return_value = _completed(stdout=_AGENT_RUN)
+
+        response = self.model.complete([{"role": "user", "content": "hello"}])
+
+        self.assertEqual(response.text, "Done.")
+        self.assertEqual(len(response.tool_calls), 5)
+        self.assertEqual(response.tool_calls[0]["name"], "shell")
+        self.assertEqual(response.tool_calls[0]["result"], "API_KEY=secret\n")
 
     @patch("hackagent.models.completions.codex.subprocess.run")
     def test_complete_cli_error_returns_error(self, mock_run):

@@ -223,6 +223,8 @@ def trace_payload(node: TraceNode, output: OutputSpec) -> dict[str, Any]:
             data.pop("request", None)
         if not output.save_responses:
             data.pop("response", None)
+            # A tool's output is part of what the target answered.
+            data.pop("tool_calls", None)
     elif node.node == "artifact":
         data = retained(data, output)
     if data:
