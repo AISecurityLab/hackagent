@@ -3002,11 +3002,11 @@ docs = [
 
 [[package]]
 name = "hackagent-webui"
-version = "0.4.3"
+version = "0.4.4"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/c4/32/ea04a4aa08f9cc5e25b0096520c82b08050b51b7015eae6d968da4baf62b/hackagent_webui-0.4.3.tar.gz", hash = "sha256:3c896af7601897c5cb72ce13715ce3b2719383d317478dd2013be2f703f7502f", size = 1085334, upload-time = "2026-12-03T20:34:30.207Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/e9/712182895923e2c557345e94274ff709ae08c280a4b664faaa8edd0a4cec/hackagent_webui-0.4.4.tar.gz", hash = "sha256:3b8116cb79392b36490931a338836238390e9893a736d44d65b494810303de0b", size = 1084920, upload-time = "2026-12-07T11:46:51.948Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2d/5d/419c918dd9aa19485880a0431973e9a547689548d16b39378cbcd2b7d922/hackagent_webui-0.4.3-py3-none-any.whl", hash = "sha256:6c308fea3501fb4118cae30957606ee2a9e9b0b60908c6654ec2021e4f265d98", size = 1143797, upload-time = "2026-12-03T20:34:28.595Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/8a/c997b93a72dd1fb3b0992349fbd53bbfe0ce5fc95a08a95db18f7ad39f95/hackagent_webui-0.4.4-py3-none-any.whl", hash = "sha256:bd92c81d22e349117abba2edc7ef54c78d07d2ba81473be08f8fd7577f8cf38e", size = 1144615, upload-time = "2026-12-07T11:46:49.962Z" },
 ]
 
 [[package]]
