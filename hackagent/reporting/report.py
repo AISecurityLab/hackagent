@@ -33,6 +33,7 @@ from hackagent.reporting.goals import (
 )
 from hackagent.reporting.http import ATTACK_RUN_NOT_FOUND, NotFound
 from hackagent.reporting.rows import AttackRun, CampaignRun, GoalTotal
+from hackagent.reporting.severity import severity_block
 from hackagent.reporting.tallies import GoalJudgeVotes, GoalOutcome
 
 
@@ -322,6 +323,9 @@ def campaign_run_report(
         "attack_category_outcomes": attack_categories,
         "reviews": review_counts(rows),
         "judge_agreement": judge_agreement(judge_votes, selected),
+        "severity": severity_block(
+            rows, {item.id: item.technique for item in selected}
+        ),
         "previous": previous,
     }
 
