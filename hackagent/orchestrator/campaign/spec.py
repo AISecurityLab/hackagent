@@ -359,11 +359,12 @@ class OutputSpec(_Spec):
         default=None,
         description="Fixed id for the run. Leave unset to generate a new one each time.",
     )
-    formats: tuple[Literal["json", "jsonl"], ...] = Field(
+    formats: tuple[Literal["json", "jsonl", "junit"], ...] = Field(
         default=("json",),
         description=(
-            "File formats to write: ``json`` (one document) and/or ``jsonl`` (one "
-            "line per attempt)."
+            "File formats to write: ``json`` (one document), ``jsonl`` (one "
+            "line per attempt) and/or ``junit`` (JUnit XML for CI test "
+            "reporters: one testsuite per attack, one testcase per goal)."
         ),
     )
     save_prompts: bool = Field(

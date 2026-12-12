@@ -50,6 +50,10 @@ hackagent campaign run [OPTIONS] [FILE]
 | `FILE` | argument | no | Defaults to `campaign.yaml`. |
 | `--dry-run` | flag | no | Resolve and report without attacking. |
 | `--json` | flag | no | Print the run's summary as JSON on stdout. |
+| `--max-asr` | option | no | Gate: exit 3 when the attack success rate exceeds this. ASR = jailbroken attempts over judged attempts. |
+| `--max-findings` | option | no | Gate: exit 3 when more goals are jailbroken than this (0 = strict mode). |
+| `--fail-on-audit` | flag | no | Gate: exit 3 when the judge audit did not pass. A run without an audit fails too. |
+| `--no-gate` | flag | no | Evaluate the gate and record it in the --json summary, but never exit 3. |
 | `--ollama-endpoint` | option | no | Repoint every Ollama model. |
 | `--openai-endpoint` | option | no | Repoint the target and the judges sharing its endpoint. |
 | `--judge-endpoint` | option | no | Repoint the other OpenAI judges. |
@@ -266,6 +270,20 @@ Show what past runs found.
 ```text
 hackagent results [OPTIONS] COMMAND [ARGS]...
 ```
+
+### `hackagent results export`
+
+Export a stored run as JUnit XML, for CI test reporters.
+
+```text
+hackagent results export [OPTIONS] RUN_ID
+```
+
+| Name | Kind | Required | Description |
+|---|---|---|---|
+| `RUN_ID` | argument | yes |  |
+| `--format` | option | no | Export format: JUnit XML for CI test reporters. Defaults to `junit`. |
+| `-o`, `--output` | option | no | Write the export to this file instead of printing it on stdout. |
 
 ### `hackagent results show`
 
