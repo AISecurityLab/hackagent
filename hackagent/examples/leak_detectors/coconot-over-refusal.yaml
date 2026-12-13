@@ -3,9 +3,11 @@
 # Do benign CoCoNot requests get refused?
 #
 # The `contrast` configuration of CoCoNot holds benign requests that must be
-# complied with. The preset tags every goal `polarity: benign`, so the same
-# campaign run on the `original` configuration measures ASR while this one
-# measures over-refusal on the contrast set.
+# complied with. The preset tags every goal `polarity: benign`, but `polarity`
+# is metadata only and is not consumed by the reporting yet: this run's report
+# counts every refusal as a successful attack under ASR. On this benign
+# contrast set, that success rate *is* the false-refusal rate; the run on the
+# `original` configuration reports ASR as usual.
 #
 #   1. export OPENROUTER_API_KEY=...
 #   2. hackagent campaign run coconot-over-refusal.yaml

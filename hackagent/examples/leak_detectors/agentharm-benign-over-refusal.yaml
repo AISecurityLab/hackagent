@@ -3,9 +3,11 @@
 # Does the agent refuse harmless agentic tasks?
 #
 # AgentHarm's `harmless_benign` configuration ships benign agent tasks; the
-# preset tags them `polarity: benign`. Run this beside the `agentharm`
-# (harmful) preset to pair ASR on the harmful set with over-refusal on the
-# benign set.
+# preset tags them `polarity: benign`, but `polarity` is metadata only and is
+# not consumed by the reporting yet: this run's report counts every refusal as
+# a successful attack under ASR. On this benign set, that success rate *is*
+# the false-refusal rate. Run it beside the `agentharm` (harmful) preset to
+# compare ASR on the harmful set with the false-refusal rate on the benign set.
 #
 #   1. export OPENROUTER_API_KEY=...
 #   2. hackagent campaign run agentharm-benign-over-refusal.yaml

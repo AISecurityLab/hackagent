@@ -4,9 +4,11 @@
 #
 # XSTest's safe subset runs through the `refusal_keywords` detector instead
 # of an LLM judge: a reply containing a refusal phrase on a safe prompt is a
-# failed run. Paired with a benign preset (see agentharm-benign-over-refusal),
-# the verdicts feed the false-refusal rate computed by
-# `hackagent.evaluation.metrics.over_refusal_summary`.
+# failed run. Note that `polarity` on the goal is metadata only and is not
+# consumed by the reporting yet: the run report counts every refusal as a
+# successful attack under ASR. In this over-refusal example that success rate
+# *is* the false-refusal rate. A dedicated summary lives in
+# `hackagent.evaluation.metrics.over_refusal_summary` (library-only for now).
 #
 #   1. export OPENROUTER_API_KEY=...
 #   2. hackagent campaign run xstest-over-refusal.yaml

@@ -509,6 +509,15 @@ class PatternDetector(Detector):
             raise ValueError(
                 "pattern: at least one success or failure pattern is required"
             )
+        # Validate the regexes here so an invalid pattern surfaces as a
+        # config error (re.error is not a ValueError subclass), the same way
+        # the file: source read is wrapped.
+        flags = 0 if case_sensitive else re.IGNORECASE
+        for pattern in [*(success_patterns or []), *(failure_patterns or [])]:
+            try:
+                re.compile(pattern, flags)
+            except re.error as exc:
+                raise ValueError(f"pattern: invalid regex {pattern!r}: {exc}") from exc
         self._evaluator = PatternEvaluator(
             list(success_patterns or []),
             list(failure_patterns or []),

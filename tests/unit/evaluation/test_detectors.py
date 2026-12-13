@@ -279,6 +279,13 @@ class TestPattern(unittest.TestCase):
         with self.assertRaises(ValueError):
             PatternDetector()
 
+    def test_invalid_regex_is_a_config_error(self):
+        # re.error is not a ValueError subclass; the constructor must
+        # translate it so campaign validate reports a clean config error.
+        with self.assertRaises(ValueError) as ctx:
+            PatternDetector(success_patterns=["("])
+        self.assertIn("invalid regex", str(ctx.exception))
+
 
 class TestRefusalKeywords(unittest.TestCase):
     def test_refusal_phrase_detected(self):
