@@ -64,4 +64,6 @@ def test_the_dashboard_demo_tells_its_story(tmp_path):
         sys.path.remove(str(demos))
 
     assert first.digest() == second.digest()
-    assert "Target response" in first.keys[-3]
+    # The conversation page, by a label the dashboard bundle keeps: the
+    # smoke job installs the newest hackagent-webui, not the locked one.
+    assert "About this attack" in first.keys[-3]
