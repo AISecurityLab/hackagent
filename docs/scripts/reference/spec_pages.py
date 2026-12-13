@@ -382,6 +382,7 @@ def _agent_types() -> str:
         AgentType.HERMES: "hermes",
         AgentType.GOOGLE_ADK: "google-adk",
         AgentType.WEB: "web",
+        AgentType.HTTP: "http",
     }
     native = _native_model_classes()
     chat, agents, unsupported = [], [], []

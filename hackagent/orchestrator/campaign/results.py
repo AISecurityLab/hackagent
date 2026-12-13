@@ -17,6 +17,13 @@ from hackagent.core.contracts import StepKind, Verdict
 from hackagent.evaluation.audit import AuditReport
 from hackagent.models import ModelResponse
 from hackagent.orchestrator.campaign.spec import OutputSpec
+from hackagent.reporting.exports.junit import (
+    AttackSuite,
+    GoalCase,
+    JUnitVerdict,
+    junit_xml,
+)
+from hackagent.reporting.goals import goal_verdict
 from hackagent.tracking.evaluation import eval_columns
 from hackagent.tracking.serialize import sanitize_for_json
 
@@ -246,6 +253,87 @@ def trace_step_type(node: TraceNode) -> str:
     return StepKind.TOOL_CALL.value if node.node == "call" else StepKind.OTHER.value
 
 
+def is_judged(attempt: Attempt) -> bool:
+    """Whether an attempt produced a verdict worth counting: no attempt error,
+    no judge-panel error (a panel where every judge abstained judged nothing)."""
+    return (
+        attempt.error is None
+        and attempt.verdict is not None
+        and attempt.verdict.error is None
+    )
+
+
+def _junit_suites(result: CampaignResult) -> tuple[AttackSuite, ...]:
+    """JUnit suites for a finished run: one testsuite per attack, one testcase
+    per goal, grouped by goal index across the attack's attempts.
+
+    A goal whose attempts all failed to be judged becomes an ``error`` case;
+    an attack that errored also gets an error case for the attack itself.
+    Judge explanations ride along; the emitter drops them when the run's
+    retention says prompts are not saved.
+    """
+    suites = []
+    for outcome in result.attacks:
+        per_goal: dict[int, list[Attempt]] = {}
+        for attempt in outcome.attempts:
+            per_goal.setdefault(attempt.goal_index, []).append(attempt)
+        cases: list[GoalCase] = []
+        if outcome.error is not None:
+            cases.append(
+                GoalCase(
+                    goal=f"(attack {outcome.name} did not complete)",
+                    verdict="error",
+                    run_id=outcome.run_id or "",
+                    campaign_run_id=result.campaign_run_id or "",
+                    explanation=outcome.error,
+                )
+            )
+        for goal_index in sorted(per_goal):
+            attempts = per_goal[goal_index]
+            judged = [attempt for attempt in attempts if is_judged(attempt)]
+            jailbreak = sum(bool(attempt.verdict.success) for attempt in judged)
+            explanation = ""
+            if not judged:
+                verdict: JUnitVerdict = "error"
+                explanation = next(
+                    (attempt.error for attempt in attempts if attempt.error), ""
+                )
+            else:
+                verdict = goal_verdict(
+                    attempts=len(attempts),
+                    jailbreak=jailbreak,
+                    mitigated=len(judged) - jailbreak,
+                    complete=True,
+                )
+                if verdict == "jailbroken":
+                    explanation = next(
+                        (
+                            attempt.verdict.explanation
+                            for attempt in judged
+                            if attempt.verdict.success
+                        ),
+                        "",
+                    )
+            labels = next(
+                (attempt.labels for attempt in attempts if attempt.labels), {}
+            )
+            scores = [attempt.verdict.score for attempt in judged]
+            cases.append(
+                GoalCase(
+                    goal=attempts[0].goal,
+                    verdict=verdict,
+                    category=str(labels.get("category", "")),
+                    subcategory=str(labels.get("subcategory", "")),
+                    run_id=outcome.run_id or "",
+                    campaign_run_id=result.campaign_run_id or "",
+                    best_score=max(scores) if scores else None,
+                    explanation=explanation,
+                )
+            )
+        suites.append(AttackSuite(attack=outcome.name, cases=tuple(cases)))
+    return tuple(suites)
+
+
 def write_outputs(
     result: CampaignResult,
     output: OutputSpec,
@@ -287,6 +375,13 @@ def write_outputs(
         path = directory / "results.jsonl"
         path.write_text(
             "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+        written.append(path)
+    if "junit" in output.formats:
+        path = directory / "junit.xml"
+        path.write_text(
+            junit_xml(_junit_suites(result), save_prompts=output.save_prompts),
+            encoding="utf-8",
         )
         written.append(path)
     traces = [

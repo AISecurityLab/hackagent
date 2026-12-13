@@ -2,13 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "AgentType": {
-      "description": "How HackAgent talks to a model or agent.\n\nChat-completion types (``LITELLM``, ``OPENAI``, ``OLLAMA``,\n``LANGCHAIN``) are driven through LiteLLM. ``GOOGLE_ADK``,\n``CLAUDE_CODE``, ``CODEX``, ``HERMES`` and ``WEB`` use dedicated adapters.\n``MCP`` and ``A2A`` are placeholders. ``UNKNOWN`` is the fallback when a\ntype cannot be inferred.",
+      "description": "How HackAgent talks to a model or agent.\n\nChat-completion types (``LITELLM``, ``OPENAI``, ``OLLAMA``,\n``LANGCHAIN``) are driven through LiteLLM. ``GOOGLE_ADK``,\n``CLAUDE_CODE``, ``CODEX``, ``HERMES``, ``WEB`` and ``HTTP`` use dedicated\nadapters. ``MCP`` and ``A2A`` are placeholders. ``UNKNOWN`` is the fallback\nwhen a type cannot be inferred.",
       "enum": [
         "GOOGLE_ADK",
         "CLAUDE_CODE",
         "CODEX",
         "HERMES",
         "WEB",
+        "HTTP",
         "LITELLM",
         "OPENAI",
         "OLLAMA",
@@ -1041,11 +1042,12 @@
           "default": [
             "json"
           ],
-          "description": "File formats to write: ``json`` (one document) and/or ``jsonl`` (one line per attempt).",
+          "description": "File formats to write: ``json`` (one document), ``jsonl`` (one line per attempt) and/or ``junit`` (JUnit XML for CI test reporters: one testsuite per attack, one testcase per goal).",
           "items": {
             "enum": [
               "json",
-              "jsonl"
+              "jsonl",
+              "junit"
             ],
             "type": "string"
           },
