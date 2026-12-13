@@ -225,7 +225,8 @@ ends; the log still goes to stderr:
 ```
 
 Parse it in a script for `succeeded`, `attempt_errors`, the per-attack
-counts, and the files written.
+counts, and the files written. With a `--max-*` gate flag the summary also
+carries a `gate` block; [CI gating](./ci-gating.mdx) documents it.
 
 ### Exit codes
 
@@ -234,9 +235,11 @@ counts, and the files written.
 | `0` | Every attack finished and no attempt failed. Jailbreaks do not change this. | The file is valid. |
 | `1` | An attack stopped with an error, an attempt failed to generate, reach the target or be judged, a server check failed, or the file is invalid. | The file is invalid. |
 | `2` | The command line is wrong, for example `--ollama-endpoint` combined with an OpenAI-compatible endpoint option. | The command line is wrong. |
+| `3` | The run finished cleanly, but a gate rule (`--max-asr`, `--max-findings`, `--fail-on-audit`) was breached; the `gate` block of the `--json` summary names it. | Never: gating applies to runs, not to `validate`. |
 
-To fail a CI job when the target is jailbroken, read `successes` from the
-`--json` summary; the exit code does not report it.
+To fail a CI job when the target is jailbroken, pass the gate flags and let
+the exit code report it: `hackagent campaign run campaign.yaml
+--max-findings 0`. [CI gating](./ci-gating.mdx) has the recipe.
 
 ## Change a run without editing the file
 

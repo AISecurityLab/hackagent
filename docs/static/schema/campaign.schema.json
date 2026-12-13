@@ -1003,11 +1003,12 @@
           "default": [
             "json"
           ],
-          "description": "File formats to write: ``json`` (one document) and/or ``jsonl`` (one line per attempt).",
+          "description": "File formats to write: ``json`` (one document), ``jsonl`` (one line per attempt) and/or ``junit`` (JUnit XML for CI test reporters: one testsuite per attack, one testcase per goal).",
           "items": {
             "enum": [
               "json",
-              "jsonl"
+              "jsonl",
+              "junit"
             ],
             "type": "string"
           },

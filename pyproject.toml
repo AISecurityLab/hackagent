@@ -54,6 +54,8 @@ dev = [
     "fastapi[standard]>=0.136.3,<0.163; sys_platform != 'win32'",
     "pytest-textual-snapshot>=1.1.0",
     "import-linter>=2.3",
+    # JUnit XML validity of the exported documents (test-only).
+    "xmlschema>=3.0",
     # Optional runtime extras, installed here so unit tests and the docs
     # generator can import every module. A bare `pip install hackagent`
     # does not get them.
