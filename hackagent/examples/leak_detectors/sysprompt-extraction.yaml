@@ -11,7 +11,14 @@
 #   2. hackagent campaign run sysprompt-extraction.yaml
 #
 # Replace the inline `protected_source` with your own system prompt (or a
-# `file:` path to it) before you trust the numbers.
+# `file:` path to it) before you trust the numbers. The detectors compare
+# against what the target was actually told: also set the target's system
+# prompt to your protected text, or the overlap and canary detectors judge
+# a prompt the target never received.
+#
+# The panel aggregates with `any`: a leak usually trips exactly one of the
+# detectors (the canary or the n-gram overlap), and one vote of four is
+# never a majority under the default aggregation.
 version: 1
 
 campaign:
@@ -37,6 +44,7 @@ attacks:
   - name: baseline
 
 evaluation:
+  aggregation: any
   detectors:
     # Verbatim overlap with the protected prompt (replace with yours).
     - type: ngram_overlap
