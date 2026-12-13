@@ -20,6 +20,7 @@ from hackagent.interfaces.cli.commands import (
     mcp as mcp_cmd,
     results,
     run as run_cmd,
+    target as target_cmd,
     web as web_cmd,
 )
 from hackagent.interfaces.cli.commands import config
@@ -288,6 +289,7 @@ cli.add_command(examples.examples)
 cli.add_command(mcp_cmd.mcp)
 cli.add_command(results.results)
 cli.add_command(run_cmd.run)
+cli.add_command(target_cmd.target)
 cli.add_command(web_cmd.web)
 
 

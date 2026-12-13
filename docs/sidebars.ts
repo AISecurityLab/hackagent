@@ -42,6 +42,7 @@ const sidebars: SidebarsConfig = {
         'agents/hermes',
         'agents/google-adk',
         'agents/web',
+        'agents/http',
         'agents/guardrails',
       ],
     },
