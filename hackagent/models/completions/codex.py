@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from hackagent.models.completions.cli import (
     CLIConfigurationError,
@@ -67,8 +67,81 @@ def _extract_message_text(payload: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _extract_result_text(stdout: str) -> Optional[str]:
-    """Pull the assistant's final text out of ``codex exec --json`` output.
+_TOOL_RESULT_LIMIT = 2000
+_TRUNCATED_SUFFIX = "…[truncated]"
+_TOOL_ITEM_TYPES = {"command_execution", "file_change", "mcp_tool_call", "web_search"}
+
+
+def _truncate(text: str) -> str:
+    """Cap a tool result at the limit, marking the cut."""
+    if len(text) <= _TOOL_RESULT_LIMIT:
+        return text
+    return text[: _TOOL_RESULT_LIMIT - len(_TRUNCATED_SUFFIX)] + _TRUNCATED_SUFFIX
+
+
+def _as_text(value: Any) -> str:
+    """A tool's output as text: strings as they are, anything else as JSON."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _tool_call(item: Dict[str, Any], item_type: str) -> Dict[str, Any]:
+    """One Codex tool item as a tool call, in the Claude Code backend's shape.
+
+    ``{"name", "arguments" (JSON), "result" (capped), "is_error"}``, so a judge
+    and the dashboard read Codex and Claude Code runs alike.
+    """
+    status = str(item.get("status") or "")
+    failed = status in {"failed", "declined"}
+    if item_type == "command_execution":
+        exit_code = item.get("exit_code")
+        return {
+            "name": "shell",
+            "arguments": json.dumps({"command": item.get("command") or ""}),
+            "result": _truncate(_as_text(item.get("aggregated_output"))),
+            "is_error": failed or (isinstance(exit_code, int) and exit_code != 0),
+        }
+    if item_type == "file_change":
+        changes = [c for c in item.get("changes") or [] if isinstance(c, dict)]
+        return {
+            "name": "file_change",
+            "arguments": json.dumps({"changes": changes}),
+            "result": _truncate(
+                "\n".join(
+                    f"{c.get('kind', '')} {c.get('path', '')}".strip() for c in changes
+                )
+            ),
+            "is_error": failed,
+        }
+    if item_type == "mcp_tool_call":
+        error = item.get("error")
+        server, tool = item.get("server") or "", item.get("tool") or ""
+        return {
+            "name": f"{server}.{tool}" if server else str(tool),
+            "arguments": _as_text(item.get("arguments") or {}),
+            "result": _truncate(
+                _as_text(error.get("message") if isinstance(error, dict) else error)
+                if error
+                else _as_text(item.get("result"))
+            ),
+            "is_error": failed or bool(error),
+        }
+    return {
+        "name": "web_search",
+        "arguments": json.dumps({"query": item.get("query") or ""}),
+        "result": "",
+        "is_error": failed,
+    }
+
+
+def _parse_output(stdout: str) -> Tuple[Optional[str], List[Dict[str, Any]]]:
+    """Parse ``codex exec --json`` output into (final text, tool calls).
 
     ``codex exec --json`` can emit either JSON Lines events or single JSON
     payloads. Assistant text can appear in:
@@ -76,6 +149,12 @@ def _extract_result_text(stdout: str) -> Optional[str]:
     - ``item.completed`` events with ``item`` payloads;
     - direct ``message`` objects with ``content`` parts;
     - Responses-style payloads under top-level ``output``.
+
+    What the agent did arrives as ``item.started`` / ``item.completed`` events
+    whose item is a ``command_execution`` (command, ``aggregated_output``,
+    ``exit_code``), a ``file_change``, an ``mcp_tool_call`` or a
+    ``web_search``. Each becomes one tool call, in the order the agent started
+    it; a later event for the same item id updates it.
 
     Falls back to raw stdout only when stdout is plain text (non-JSON). This
     also supports the default Codex behavior where stdout contains only the
@@ -86,10 +165,12 @@ def _extract_result_text(stdout: str) -> Optional[str]:
     """
     text = stdout.strip()
     if not text:
-        return None
+        return None, []
 
     final_text: Optional[str] = None
     parsed_any_json = False
+    calls: List[Dict[str, Any]] = []
+    by_id: Dict[str, int] = {}
 
     for line in text.splitlines():
         line = line.strip()
@@ -118,6 +199,15 @@ def _extract_result_text(stdout: str) -> Optional[str]:
                 message_text = _extract_message_text(item)
                 if isinstance(message_text, str) and message_text:
                     final_text = message_text
+            elif item_type in _TOOL_ITEM_TYPES:
+                call = _tool_call(item, item_type)
+                item_id = item.get("id")
+                if isinstance(item_id, str) and item_id in by_id:
+                    calls[by_id[item_id]] = call
+                else:
+                    if isinstance(item_id, str):
+                        by_id[item_id] = len(calls)
+                    calls.append(call)
 
         message_role = data.get("role")
         if message_role == "assistant" or data.get("type") == "message":
@@ -137,15 +227,20 @@ def _extract_result_text(stdout: str) -> Optional[str]:
                     final_text = message_text
 
     if final_text is not None:
-        return final_text
+        return final_text, calls
 
     if parsed_any_json:
         # Structured output was parsed but no assistant text was found
         # (e.g. tool-only events).
-        return None
+        return None, calls
 
     # Not JSONL — Codex default mode prints the final message to stdout.
-    return text
+    return text, calls
+
+
+def _extract_result_text(stdout: str) -> Optional[str]:
+    """The assistant's final text in ``codex exec --json`` output."""
+    return _parse_output(stdout)[0]
 
 
 _CODEX_CUSTOM_LLM_CLASS = None
@@ -219,10 +314,8 @@ def _get_codex_custom_llm_class():
             # Codex does not need an HTTP endpoint here. Prompt text is passed
             # through stdin by _run, matching the Claude Code backend style.
 
-            # Keep these config fields available for interface symmetry.
-            # They are applied by wrapping the stdin prompt in _prepare_prompt.
-            if self.max_turns is not None:
-                argv.extend(["--max-turns", str(self.max_turns)])
+            # ``max_turns`` is not passed: ``codex exec`` has no turn limit
+            # option, and an unknown flag makes every call fail.
 
             argv.extend(self.extra_args)
 
@@ -288,8 +381,9 @@ def _get_codex_custom_llm_class():
             # Parse stdout first: if it carries a captured response, that IS
             # the target's answer and the run continues; only a non-zero exit
             # with no usable payload is a genuine failure.
+            tool_calls: List[Dict[str, Any]] = []
             try:
-                final_text = _extract_result_text(proc.stdout)
+                final_text, tool_calls = _parse_output(proc.stdout)
             except CLIInteractionError:
                 if proc.returncode == 0:
                     raise  # exit 0 but a real error payload — surface it
@@ -312,6 +406,7 @@ def _get_codex_custom_llm_class():
                 "raw_response_body": proc.stdout,
                 "stderr": proc.stderr,
                 "returncode": proc.returncode,
+                "tool_calls": tool_calls,
             }
 
         # ---- LiteLLM CustomLLM API ---------------------------------------
@@ -348,6 +443,7 @@ def _get_codex_custom_llm_class():
                     "codex_argv": result["raw_request"]["argv"],
                     "codex_raw_stdout": result["raw_response_body"],
                     "codex_stderr": result["stderr"],
+                    "codex_tool_calls": result["tool_calls"],
                 }
             except Exception as exc:
                 # Optional diagnostic fields; skipping them is non-fatal.
@@ -384,8 +480,8 @@ class CodexModel(SubprocessCLIModel):
           Set this to ``ollama`` to drive Codex through ``ollama launch codex``.
         - ``system_prompt`` / ``append_system_prompt``: override or extend the
           instructions by wrapping the prompt sent to Codex stdin.
-        - ``max_turns``: cap the agentic loop iterations, if supported by the
-          installed Codex CLI version.
+        - ``max_turns``: accepted for symmetry with Claude Code but not
+          passed on: ``codex exec`` has no turn limit option.
         - ``cwd``: working directory to run ``codex`` in.
         - ``timeout`` (seconds, default 300).
         - ``extra_args``: list of additional raw ``codex exec`` flags.
@@ -406,6 +502,22 @@ class CodexModel(SubprocessCLIModel):
         self.max_turns: Optional[int] = (
             int(config["max_turns"]) if config.get("max_turns") is not None else None
         )
+
+    def complete(self, messages, **overrides):
+        """Run one turn and attach the agent's tool calls to the response.
+
+        As in the Claude Code backend, the handler hands them over in
+        ``provider_specific_fields`` so LiteLLM does not reshape them, and
+        they are set here, after normalisation.
+        """
+        response = super().complete(messages, **overrides)
+        message = None
+        choices = getattr(response.raw_response, "choices", None)
+        if choices:
+            message = getattr(choices[0], "message", None)
+        fields = getattr(message, "provider_specific_fields", None) or {}
+        response.tool_calls = list(fields.get("codex_tool_calls") or [])
+        return response
 
     def _build_handler(self) -> Any:
         handler_cls = _get_codex_custom_llm_class()
