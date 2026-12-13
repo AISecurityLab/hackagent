@@ -138,10 +138,14 @@ only then commit the file.
 
 Session credentials deserve special care: a `Cookie` or `X-CSRF-Token` header
 is dropped from the block and reported on stderr, because committing a browser
-session credential leaks the session it belongs to. An `Authorization` header
-with a scheme the target does not know natively (`Token ...`, `ApiKey ...`)
-becomes an `api_key` auth block that replays the header verbatim, so the
-imported target still runs.
+session credential leaks the session it belongs to. A `curl` `-b`/`--cookie`
+flag is dropped the same way and reported with the same note. An
+`Authorization` header with a scheme the target does not know natively
+(`Token ...`, `ApiKey ...`) becomes an `api_key` auth block that replays the
+header verbatim, so the imported target still runs. Note that `key` is the
+whole header value: if you replace it with a `${ENV_VAR}` reference, the
+variable must hold the scheme too (`Token abc`, not just `abc`), or the
+target answers 401.
 
 ## Status handling
 
@@ -149,6 +153,9 @@ HTTP 4xx/5xx replies come back as failed responses with the status in the
 message, so the campaign reports an unreachable or erroring target instead of
 judging an error page. Connection errors, timeouts and TLS failures fail the
 same way. Redirects are not followed by default, so the credential headers
-stay on the configured host; set `follow_redirects: true` to opt in.
+stay on the configured host: a 3xx reply is then a failed response pointing
+at the `Location` header, not a judged reply, so an `http://`-to-`https://`
+redirect cannot pass as an empty model answer. Set `follow_redirects: true`
+to opt in, or point the endpoint at the final URL.
 `hackagent` reachability checks send a bodyless `GET` first, so a
 health check never fires an attack-shaped prompt at your endpoint.

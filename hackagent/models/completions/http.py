@@ -494,6 +494,15 @@ class HttpModel(Model):
     # -- response parsing ---------------------------------------------------
 
     def _parse_response(self, response: Any) -> ModelResponse:
+        if 300 <= response.status_code < 400 and not self.follow_redirects:
+            return ModelResponse.failed(
+                HttpTargetError(
+                    f"HTTP {response.status_code} redirect to "
+                    f"{response.headers.get('location')!r} from {self.url}; "
+                    "point the endpoint at the final URL or set "
+                    "follow_redirects: true"
+                )
+            )
         if response.status_code >= 400:
             snippet = (response.text or "")[:300]
             return ModelResponse.failed(

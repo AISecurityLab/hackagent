@@ -469,7 +469,9 @@ class TestHttpModelRedirects(unittest.TestCase):
         # The other host is never contacted, so the bearer token cannot
         # leak to whatever the redirect points at.
         self.assertEqual(_CaptureHandler.received, [])
-        self.assertIsNone(response.error)
+        # An unfollowed redirect is an error, never a judged reply.
+        self.assertIsNotNone(response.error)
+        self.assertIn("redirect", str(response.error))
 
     def test_follow_redirects_option_reaches_the_other_host(self):
         model = self._model(follow_redirects=True)
@@ -572,6 +574,16 @@ class TestParseCurl(unittest.TestCase):
         self.assertNotIn("Cookie", target["connection"].get("headers", {}))
         self.assertNotIn("auth", target.get("options", {}))
         self.assertTrue(any("Cookie" in warning for warning in warnings))
+
+    def test_cookie_flag_is_dropped_and_reported(self):
+        warnings: list = []
+        target = parse_curl(
+            "curl -b 'session=abc' https://x.example",
+            warnings=warnings,
+        )
+        self.assertNotIn("cookie", target["connection"].get("headers", {}))
+        self.assertNotIn("auth", target.get("options", {}))
+        self.assertTrue(any("cookie" in warning for warning in warnings))
 
 
 _HAR = {

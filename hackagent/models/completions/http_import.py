@@ -174,7 +174,8 @@ def parse_curl(
     ``--data-binary``/``--data-urlencode`` (joined with ``&`` like curl does),
     ``-u``/``--user`` for basic auth, and the URL as a bare argument or after
     ``--url``. Shell quoting follows ``shlex`` rules. Dropped session
-    credentials are reported in ``warnings`` when a list is given.
+    credentials (``Cookie``/``X-CSRF-Token`` headers, ``-b``/``--cookie``)
+    are reported in ``warnings`` when a list is given.
     """
     try:
         tokens = shlex.split(command)
@@ -200,9 +201,16 @@ def parse_curl(
         "data-raw": "data",
         "data-binary": "data",
         "data-urlencode": "data",
+        "cookie": "cookie",
     }
     #: Short flags whose value may be attached (``-H'x: y'``) or the next token.
-    short_value_flags = {"X": "request", "H": "header", "d": "data", "u": "user"}
+    short_value_flags = {
+        "X": "request",
+        "H": "header",
+        "d": "data",
+        "u": "user",
+        "b": "cookie",
+    }
 
     def add_header(value: str) -> None:
         pair = _split_header(value) if value else None
@@ -223,6 +231,11 @@ def parse_curl(
             add_user(value or "")
         elif kind == "data":
             data.append(value or "")
+        elif kind == "cookie":
+            notes.append(
+                "the captured cookie is a session credential; it was "
+                "dropped, not committed with the target"
+            )
         elif kind == "url":
             nonlocal url
             url = value
