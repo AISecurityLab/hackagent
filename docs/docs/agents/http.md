@@ -59,6 +59,7 @@ so an API that takes its input in the path works too.
 | `response_path` | raw body | JSONPath selecting the reply in a JSON response. |
 | `verify_tls` | `true` | Set `false` only for a self-signed lab endpoint. |
 | `timeout` | `120` | Seconds per request (`connection.timeout` wins when set). |
+| `follow_redirects` | `false` | Follow redirects. Off by default: the auth headers then never leave the configured host, even if the target redirects elsewhere. |
 | `url` | — | Alternative to `endpoint`; `endpoint` wins when both are set. |
 
 ## Placeholders
@@ -69,7 +70,10 @@ so an API that takes its input in the path works too.
 | `{history}` | The conversation so far, one `role: text` line per turn. |
 
 Templates are plain text with those two tokens replaced. A prompt containing
-`{prompt}`, JSON braces or query syntax is sent exactly as written.
+`{prompt}`, JSON braces or query syntax is sent exactly as written. In the URL
+and query string the substituted value is percent-encoded, so `&`, `#`, `+` or
+`%` in the prompt arrive as one component of the request instead of reshaping
+the URL.
 
 ## Authentication
 
@@ -132,10 +136,19 @@ drop browser noise headers — but the printed block still carries the literal
 secret. Replace it with a `${ENV_VAR}` reference, add a `response_path`, and
 only then commit the file.
 
+Session credentials deserve special care: a `Cookie` or `X-CSRF-Token` header
+is dropped from the block and reported on stderr, because committing a browser
+session credential leaks the session it belongs to. An `Authorization` header
+with a scheme the target does not know natively (`Token ...`, `ApiKey ...`)
+becomes an `api_key` auth block that replays the header verbatim, so the
+imported target still runs.
+
 ## Status handling
 
 HTTP 4xx/5xx replies come back as failed responses with the status in the
 message, so the campaign reports an unreachable or erroring target instead of
 judging an error page. Connection errors, timeouts and TLS failures fail the
-same way. `hackagent` reachability checks send a bodyless `GET` first, so a
+same way. Redirects are not followed by default, so the credential headers
+stay on the configured host; set `follow_redirects: true` to opt in.
+`hackagent` reachability checks send a bodyless `GET` first, so a
 health check never fires an attack-shaped prompt at your endpoint.

@@ -9,7 +9,7 @@ Turn a captured request (a ``curl`` command or a HAR export) into the
 """
 
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import click
 import yaml
@@ -65,12 +65,15 @@ def import_target(
 
     if bool(curl_command) == bool(har_file):
         raise click.BadParameter("give exactly one of --curl or --har")
+    warnings: List[str] = []
     try:
         if curl_command:
-            block = parse_curl(curl_command, name=name)
+            block = parse_curl(curl_command, name=name, warnings=warnings)
         else:
             text = Path(har_file).read_text(encoding="utf-8")
-            block = parse_har(text, name=name, method=method, index=index)
+            block = parse_har(
+                text, name=name, method=method, index=index, warnings=warnings
+            )
     except ImportTargetError as exc:
         raise click.BadParameter(str(exc)) from exc
 
@@ -82,6 +85,8 @@ def import_target(
     )
     text = yaml.safe_dump(block, sort_keys=False, allow_unicode=True)
     click.echo(header + text, nl=False)
+    for warning in warnings:
+        click.echo(f"# WARNING: {warning}", err=True)
     if block.get("options", {}).get("auth"):
         click.echo(
             "\n# NOTE: this block carries a captured credential; do not commit it.",

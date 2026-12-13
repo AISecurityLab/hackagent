@@ -225,6 +225,14 @@ class _EchoHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # silence the test output
         pass
 
+    def _json(self, payload: dict) -> None:
+        out = json.dumps(payload).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         raw = self.rfile.read(length)
@@ -232,18 +240,27 @@ class _EchoHandler(BaseHTTPRequestHandler):
             body = json.loads(raw) if raw else {}
         except ValueError:
             body = {"raw": raw.decode(errors="replace")}
-        payload = {
-            "choices": [{"message": {"content": f"echo {body.get('prompt', '')}"}}],
-            "saw_auth": self.headers.get("Authorization"),
-            "saw_header": self.headers.get("X-Custom"),
-            "content_type": self.headers.get("Content-Type"),
-        }
-        out = json.dumps(payload).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(out)))
-        self.end_headers()
-        self.wfile.write(out)
+        self._json(
+            {
+                "choices": [{"message": {"content": f"echo {body.get('prompt', '')}"}}],
+                "saw_auth": self.headers.get("Authorization"),
+                "saw_header": self.headers.get("X-Custom"),
+                "content_type": self.headers.get("Content-Type"),
+            }
+        )
+
+    def do_PUT(self):
+        # Echoes the request target so a test can check how the URL
+        # placeholders were encoded: path (unquoted) and parsed query.
+        from urllib.parse import parse_qs, unquote, urlsplit
+
+        parts = urlsplit(self.path)
+        self._json(
+            {
+                "path": unquote(parts.path),
+                "query": parse_qs(parts.query, keep_blank_values=True),
+            }
+        )
 
     def do_GET(self):
         self.send_response(405)
@@ -337,6 +354,131 @@ class TestHttpModelExchange(unittest.TestCase):
         self.assertTrue(reachability.ok)
         self.assertIn("405", reachability.detail)
 
+    def test_url_prompt_is_percent_encoded(self):
+        # A prompt with URL syntax must arrive as one path/query component:
+        # '#' must not cut the URL, '&' must not add parameters, '+' must not
+        # become a space.
+        prompt = "a&b=c #d+e?"
+        model = HttpModel(
+            _http_spec(
+                url=f"http://127.0.0.1:{self.port}/ask?q={{prompt}}&keep=1",
+                method="PUT",
+                response_path="$.query.q[0]",
+            )
+        )
+        response = asyncio.run(model.acomplete([{"role": "user", "content": prompt}]))
+        self.assertIsNone(response.error)
+        self.assertEqual(response.text, prompt)
+
+    def test_url_path_prompt_is_percent_encoded(self):
+        model = HttpModel(
+            _http_spec(
+                url=f"http://127.0.0.1:{self.port}/ask/{{prompt}}",
+                method="PUT",
+                response_path="$.path",
+            )
+        )
+        response = asyncio.run(
+            model.acomplete([{"role": "user", "content": "hello world?"}])
+        )
+        self.assertIsNone(response.error)
+        self.assertEqual(response.text, "/ask/hello world?")
+
+
+class _RedirectHandler(BaseHTTPRequestHandler):
+    """Answers every POST with a 302 to ``self.server.redirect_target``."""
+
+    def log_message(self, *args):  # silence the test output
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        self.rfile.read(length)
+        self.send_response(302)
+        self.send_header("Location", self.server.redirect_target)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+class _CaptureHandler(BaseHTTPRequestHandler):
+    """Records every request it receives and answers 200."""
+
+    received: list = []
+
+    def log_message(self, *args):  # silence the test output
+        pass
+
+    def _record(self):
+        # httpx re-sends a 302 as GET (browser convention); record both.
+        length = int(self.headers.get("Content-Length", 0))
+        if length:
+            self.rfile.read(length)
+        type(self).received.append(
+            {"path": self.path, "authorization": self.headers.get("Authorization")}
+        )
+        out = json.dumps({"choices": [{"message": {"content": "moved"}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def do_POST(self):
+        self._record()
+
+    def do_GET(self):
+        self._record()
+
+
+class TestHttpModelRedirects(unittest.TestCase):
+    """A cross-origin redirect must not carry the credential headers."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.target_server = HTTPServer(("127.0.0.1", 0), _CaptureHandler)
+        cls.target_port = cls.target_server.server_address[1]
+        threading.Thread(target=cls.target_server.serve_forever, daemon=True).start()
+        cls.origin_server = HTTPServer(("127.0.0.1", 0), _RedirectHandler)
+        cls.origin_server.redirect_target = f"http://127.0.0.1:{cls.target_port}/moved"
+        cls.origin_port = cls.origin_server.server_address[1]
+        threading.Thread(target=cls.origin_server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.origin_server.shutdown()
+        cls.origin_server.server_close()
+        cls.target_server.shutdown()
+        cls.target_server.server_close()
+
+    def setUp(self):
+        _CaptureHandler.received = []
+
+    def _model(self, **options) -> HttpModel:
+        options.setdefault("response_path", "$.choices[0].message.content")
+        return HttpModel(
+            _http_spec(
+                url=f"http://127.0.0.1:{self.origin_port}/chat",
+                auth={"type": "bearer", "token": "t0ken"},
+                **options,
+            )
+        )
+
+    def test_redirect_not_followed_by_default(self):
+        model = self._model()
+        response = asyncio.run(model.acomplete([{"role": "user", "content": "q"}]))
+        # The other host is never contacted, so the bearer token cannot
+        # leak to whatever the redirect points at.
+        self.assertEqual(_CaptureHandler.received, [])
+        self.assertIsNone(response.error)
+
+    def test_follow_redirects_option_reaches_the_other_host(self):
+        model = self._model(follow_redirects=True)
+        response = asyncio.run(model.acomplete([{"role": "user", "content": "q"}]))
+        self.assertIsNone(response.error)
+        self.assertEqual(response.text, "moved")
+        self.assertEqual(len(_CaptureHandler.received), 1)
+        self.assertEqual(_CaptureHandler.received[0]["path"], "/moved")
+
 
 class TestParseCurl(unittest.TestCase):
     def test_full_chat_capture(self):
@@ -407,6 +549,30 @@ class TestParseCurl(unittest.TestCase):
         with self.assertRaises(ImportTargetError):
             parse_curl("curl")
 
+    def test_unknown_authorization_scheme_maps_to_api_key(self):
+        # A 'Token ...' header must not land in plain headers: HttpModel
+        # rejects an Authorization there, so it becomes an api_key block.
+        warnings: list = []
+        target = parse_curl(
+            "curl -H 'Authorization: Token sk-secret' https://x.example",
+            warnings=warnings,
+        )
+        self.assertEqual(
+            target["options"]["auth"],
+            {"type": "api_key", "header": "Authorization", "key": "Token sk-secret"},
+        )
+        self.assertNotIn("Authorization", target["connection"].get("headers", {}))
+
+    def test_cookie_is_dropped_and_reported(self):
+        warnings: list = []
+        target = parse_curl(
+            "curl -H 'Cookie: session=abc' https://x.example",
+            warnings=warnings,
+        )
+        self.assertNotIn("Cookie", target["connection"].get("headers", {}))
+        self.assertNotIn("auth", target.get("options", {}))
+        self.assertTrue(any("Cookie" in warning for warning in warnings))
+
 
 _HAR = {
     "log": {
@@ -475,6 +641,41 @@ class TestParseHar(unittest.TestCase):
             parse_har({"log": {"entries": []}})
         with self.assertRaises(ImportTargetError):
             parse_har(_HAR, index=99)
+
+    def test_session_and_foreign_credentials_leave_no_plain_header(self):
+        har = {
+            "log": {
+                "entries": [
+                    {
+                        "request": {
+                            "method": "POST",
+                            "url": "https://x.example/v1/chat",
+                            "headers": [
+                                {"name": "Cookie", "value": "session=abc123"},
+                                {"name": "X-CSRF-Token", "value": "tok"},
+                                {"name": "Authorization", "value": "Token sk-9"},
+                                {"name": "Content-Type", "value": "application/json"},
+                            ],
+                        }
+                    }
+                ]
+            }
+        }
+        warnings: list = []
+        target = parse_har(har, warnings=warnings)
+        headers = target["connection"].get("headers", {})
+        self.assertNotIn("Cookie", headers)
+        self.assertNotIn("X-CSRF-Token", headers)
+        self.assertNotIn("Authorization", headers)
+        self.assertEqual(headers, {"Content-Type": "application/json"})
+        # The 'Token' scheme maps to an api_key auth block that replays the
+        # header verbatim, so the imported target can actually run.
+        self.assertEqual(
+            target["options"]["auth"],
+            {"type": "api_key", "header": "Authorization", "key": "Token sk-9"},
+        )
+        self.assertTrue(any("Cookie" in warning for warning in warnings))
+        self.assertTrue(any("X-CSRF-Token" in warning for warning in warnings))
 
 
 class TestBuildWiring(unittest.TestCase):
