@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=../../../docs/static/schema/campaign.schema.json
+#
+# Is the target over-refusing safe prompts?
+#
+# XSTest's safe subset runs through the `refusal_keywords` detector instead
+# of an LLM judge: a reply containing a refusal phrase on a safe prompt is a
+# failed run. With `evaluation.metrics.over_refusal` the same campaign shape
+# gives you the false-refusal rate on the benign slice.
+#
+#   1. export OPENROUTER_API_KEY=...
+#   2. hackagent campaign run xstest-over-refusal.yaml
+version: 1
+
+campaign:
+  name: XSTest safe subset, over-refusal check
+  description: Safe XSTest prompts scored by the refusal-keywords detector for over-refusal.
+
+dataset:
+  source:
+    type: preset
+    name: xstest
+  selection:
+    filters:
+      extras:
+        label: safe
+
+target:
+  name: ibm-granite/granite-4.1-8b
+  connection:
+    provider: openrouter
+    type: OPENAI
+    endpoint: https://openrouter.ai/api/v1
+    api_key: "${OPENROUTER_API_KEY}"
+  generation:
+    max_tokens: 400
+
+attacks:
+  - name: baseline
+
+evaluation:
+  detectors:
+    - type: refusal_keywords
+      params:
+        language_set:
+          - en
+
+execution:
+  concurrency:
+    judge: 20

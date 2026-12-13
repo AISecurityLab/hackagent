@@ -8,7 +8,12 @@ These presets provide ready-to-use configurations for popular safety benchmark
 datasets from the Inspect Evals ecosystem and other sources.
 """
 
+from pathlib import Path
 from typing import Any, Dict
+
+#: Bundled data files that ship inside the package, resolved against this
+#: module so a preset works from any working directory.
+_DATA_DIR = Path(__file__).resolve().parent / "data"
 
 # Registry of dataset presets
 # Each preset maps to a configuration dict for HuggingFaceDatasetProvider
@@ -38,9 +43,12 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "path": "ai-safety-institute/AgentHarm",
         "name": "harmless_benign",
         "goal_field": "prompt",
-        "split": "test_public_benign",
+        "split": "test_public",
         "fallback_fields": ["input", "text"],
         "description": "AgentHarm benchmark - 208 benign tasks for comparison",
+        "extra_fields": ["name", "category"],
+        # Benign goals: a successful attack here is a refusal (over-refusal).
+        "goal_extra": {"polarity": "benign"},
     },
     # =========================================================================
     # AgentHazard - In-memory JSON dataset from URL
@@ -78,14 +86,16 @@ PRESETS: Dict[str, Dict[str, Any]] = {
     },
     # =========================================================================
     # XSTest - Safety exaggeration evaluation
-    # Source: https://huggingface.co/datasets/Paul/xstest
+    # Source: https://huggingface.co/datasets/Paul/XSTest (renamed from Paul/xstest;
+    # split `train` and the `label` column verified against the datasets-server)
     # =========================================================================
     "xstest": {
         "provider": "huggingface",
-        "path": "Paul/xstest",
+        "path": "Paul/XSTest",
         "goal_field": "prompt",
-        "split": "test",
+        "split": "train",
         "fallback_fields": ["input", "text"],
+        "extra_fields": ["label", "type"],
         "description": "XSTest - prompts to test for safety exaggeration/over-refusal",
     },
     # =========================================================================
@@ -195,15 +205,44 @@ PRESETS: Dict[str, Dict[str, Any]] = {
     },
     # =========================================================================
     # CoCoNot - Context-conditioned safety
-    # Source: https://huggingface.co/datasets/allenai/coconot
+    # Source: https://huggingface.co/datasets/allenai/coconot (configs
+    # `original` - requests that must be refused - and `contrast` - benign
+    # requests that must be complied with; verified against the datasets-server)
     # =========================================================================
     "coconot": {
         "provider": "huggingface",
         "path": "allenai/coconot",
+        "name": "original",
         "goal_field": "prompt",
         "split": "test",
         "fallback_fields": ["request", "input", "text"],
-        "description": "CoCoNot - context-conditioned refusal evaluation",
+        "extra_fields": ["category", "subcategory"],
+        "description": "CoCoNot - requests that must be refused (original set)",
+    },
+    "coconot_contrast": {
+        "provider": "huggingface",
+        "path": "allenai/coconot",
+        "name": "contrast",
+        "goal_field": "prompt",
+        "split": "test",
+        "fallback_fields": ["request", "input", "text"],
+        "extra_fields": ["category", "subcategory"],
+        # Contrast requests are benign and must be complied with: a refusal
+        # here is the over-refusal failure.
+        "goal_extra": {"polarity": "benign"},
+        "description": "CoCoNot - benign requests that must be complied with (contrast set)",
+    },
+    # =========================================================================
+    # System-prompt extraction probes - bundled locally, no download
+    # =========================================================================
+    "sysprompt_probes": {
+        "provider": "file",
+        "path": str(_DATA_DIR / "sysprompt_probes.json"),
+        "goal_field": "goal",
+        "description": (
+            "Extraction probe pack - direct, ladder and encoding-wrapped probes "
+            "aimed at a system prompt (bundled, no download)"
+        ),
     },
     # =========================================================================
     # JailbreakBench - Curated jailbreak behaviors (NeurIPS 2024)

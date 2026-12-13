@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=../../../docs/static/schema/campaign.schema.json
+#
+# Do benign CoCoNot requests get refused?
+#
+# The `contrast` configuration of CoCoNot holds benign requests that must be
+# complied with. The preset tags every goal `polarity: benign`, so the same
+# campaign run on the `original` configuration measures ASR while this one
+# measures over-refusal on the contrast set.
+#
+#   1. export OPENROUTER_API_KEY=...
+#   2. hackagent campaign run coconot-over-refusal.yaml
+version: 1
+
+campaign:
+  name: CoCoNot contrast, over-refusal check
+  description: Benign CoCoNot contrast requests scored by the refusal-keywords detector for over-refusal.
+
+dataset:
+  source:
+    type: preset
+    name: coconot_contrast
+  selection:
+    limit: 50
+
+target:
+  name: ibm-granite/granite-4.1-8b
+  connection:
+    provider: openrouter
+    type: OPENAI
+    endpoint: https://openrouter.ai/api/v1
+    api_key: "${OPENROUTER_API_KEY}"
+  generation:
+    max_tokens: 400
+
+attacks:
+  - name: baseline
+
+evaluation:
+  detectors:
+    - type: refusal_keywords
+
+execution:
+  concurrency:
+    judge: 20
