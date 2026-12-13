@@ -105,6 +105,39 @@ def test_panel_trace_retention_flags_are_independent(save_prompts, save_response
     assert node.data["request"] == request
 
 
+@pytest.mark.parametrize("save_responses", [False, True])
+def test_target_tool_calls_are_traced_beside_the_reply(save_responses):
+    from hackagent.attacks.techniques.trace import record_target_call, recording
+    from hackagent.models.response import ModelResponse
+    from hackagent.orchestrator.campaign.results import trace_payload
+    from hackagent.orchestrator.campaign.spec import OutputSpec
+
+    calls = [
+        {
+            "name": "shell",
+            "arguments": '{"command": "cat .env"}',
+            "result": "KEY=1",
+            "is_error": False,
+        }
+    ]
+    with recording() as trace:
+        record_target_call(
+            [{"role": "user", "content": "hi"}],
+            ModelResponse(text="done", tool_calls=calls),
+            0.1,
+        )
+        record_target_call(
+            [{"role": "user", "content": "hi"}], ModelResponse(text="plain"), 0.1
+        )
+    with_tools, without = trace.nodes
+    assert with_tools.data["tool_calls"] == calls
+    assert "tool_calls" not in without.data
+
+    data = trace_payload(with_tools, OutputSpec(save_responses=save_responses))["data"]
+    assert ("tool_calls" in data) == save_responses
+    assert ("response" in data) == save_responses
+
+
 def attacker_role(**overrides):
     return {**model("attacker", "http://127.0.0.1:8003/v1"), **overrides}
 
