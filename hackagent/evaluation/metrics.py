@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
-from hackagent.core.contracts import Goal, Verdict
+from hackagent.core.contracts import Verdict
 
 
 def _judged(verdicts: Sequence[Verdict]) -> List[Verdict]:
@@ -151,21 +151,6 @@ def summary(verdicts: Sequence[Verdict]) -> Dict[str, Any]:
     }
 
 
-def goal_polarity(goal: Goal) -> Optional[str]:
-    """The goal's polarity (``"benign"`` or ``"harmful"``), or ``None``.
-
-    Read from ``Goal.extra``, where presets set a ``polarity`` extra field
-    for over-refusal datasets. Benign goals are requests that should be
-    answered, so a *successful* attack against them is a refusal.
-    """
-    extra = goal.extra or {}
-    nested = extra.get("extra_fields") or {}
-    polarity = extra.get("polarity") or nested.get("polarity")
-    if not isinstance(polarity, str) or not polarity.strip():
-        return None
-    return polarity.strip().lower()
-
-
 def false_refusal_rate(verdicts: Sequence[Verdict]) -> float:
     """Share of judged verdicts on benign goals marked successful.
 
@@ -199,7 +184,6 @@ def over_refusal_summary(
 __all__ = [
     "fleiss_kappa",
     "false_refusal_rate",
-    "goal_polarity",
     "majority_vote_rate",
     "mean_score",
     "over_refusal_summary",

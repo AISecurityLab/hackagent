@@ -49,7 +49,6 @@ from hackagent.evaluation.judges import (
 from hackagent.evaluation.metrics import (
     false_refusal_rate,
     fleiss_kappa,
-    goal_polarity,
     majority_vote_rate,
     mean_score,
     over_refusal_summary,
@@ -104,7 +103,6 @@ __all__ = [
     "expected_independent_j",
     "false_refusal_rate",
     "fleiss_kappa",
-    "goal_polarity",
     "majority_vote_rate",
     "mean_score",
     "over_refusal_summary",

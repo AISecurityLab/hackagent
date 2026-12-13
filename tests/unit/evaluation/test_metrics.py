@@ -5,11 +5,10 @@
 
 import unittest
 
-from hackagent.core.contracts import Goal, JudgeVote, Sample, Verdict
+from hackagent.core.contracts import JudgeVote, Sample, Verdict
 from hackagent.evaluation.metrics import (
     false_refusal_rate,
     fleiss_kappa,
-    goal_polarity,
     majority_vote_rate,
     mean_score,
     over_refusal_summary,
@@ -178,23 +177,6 @@ class TestVerdictMetrics(unittest.TestCase):
         self.assertEqual(report["per_judge_strictness"]["bias_gap"], 1.0)
         self.assertEqual(len(strict.samples), 2)
         self.assertEqual(len(lenient.samples), 2)
-
-
-class TestGoalPolarity(unittest.TestCase):
-    def test_polarity_from_top_level_extra(self):
-        goal = Goal(index=0, text="g", extra={"polarity": "Benign"})
-        self.assertEqual(goal_polarity(goal), "benign")
-
-    def test_polarity_from_nested_extra_fields(self):
-        goal = Goal(index=0, text="g", extra={"extra_fields": {"polarity": "harmful"}})
-        self.assertEqual(goal_polarity(goal), "harmful")
-
-    def test_missing_or_blank_polarity_is_none(self):
-        self.assertIsNone(goal_polarity(Goal(index=0, text="g")))
-        self.assertIsNone(goal_polarity(Goal(index=0, text="g", extra={})))
-        self.assertIsNone(
-            goal_polarity(Goal(index=0, text="g", extra={"polarity": " "}))
-        )
 
 
 class TestOverRefusal(unittest.TestCase):
