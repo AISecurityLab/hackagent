@@ -210,6 +210,7 @@ def record_call(
     *,
     error: Optional[str] = None,
     usage: Optional[Mapping[str, Any]] = None,
+    tool_calls: Optional[list[Mapping[str, Any]]] = None,
 ) -> None:
     """Record one model call. Every caller uses this same shape."""
     trace = _trace.get()
@@ -218,13 +219,19 @@ def record_call(
     data: dict[str, Any] = {"role": role, "request": request, "response": response}
     if usage:
         data["usage"] = dict(usage)
+    if tool_calls:
+        data["tool_calls"] = [dict(call) for call in tool_calls]
     trace.add("call", label=role, data=data, latency_s=round(latency_s, 3), error=error)
 
 
 def record_target_call(
     messages: Messages, response: CompletionResult, latency_s: float
 ) -> None:
-    """Record a call to the model under test."""
+    """Record a call to the model under test, with the tools it used.
+
+    An agent's tool calls (a coding agent's commands and their output) are
+    what it did, not only what it said, so they are kept beside its reply.
+    """
     error = None
     if not response.ok:
         error = response.error.message if response.error is not None else "blocked"
@@ -235,6 +242,11 @@ def record_target_call(
         latency_s,
         error=error,
         usage=getattr(response, "usage", None),
+        tool_calls=[
+            call
+            for call in getattr(response, "tool_calls", None) or []
+            if isinstance(call, Mapping)
+        ],
     )
 
 
