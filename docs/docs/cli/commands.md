@@ -19,6 +19,7 @@ Every command the `hackagent` executable offers. Run any of them with `--help` t
 | `hackagent mcp` | Serve HackAgent's tools to MCP clients over stdio. |
 | `hackagent results` | Show what past runs found. |
 | `hackagent run` | Run a campaign queued from the dashboard on this machine. |
+| `hackagent target` | Work with campaign targets. |
 | `hackagent web` | Open the web dashboard. |
 
 ## `hackagent campaign`
@@ -306,6 +307,30 @@ hackagent run [OPTIONS] [RUN_ID]
 |---|---|---|---|
 | `RUN_ID` | argument | no |  |
 | `--json` | flag | no | Print the run's outcome as JSON on stdout. |
+
+## `hackagent target`
+
+Work with campaign targets.
+
+```text
+hackagent target [OPTIONS] COMMAND [ARGS]...
+```
+
+### `hackagent target import`
+
+Print an HTTP target block from a curl command or HAR entry.
+
+```text
+hackagent target import [OPTIONS]
+```
+
+| Name | Kind | Required | Description |
+|---|---|---|---|
+| `--curl` | option | no | A curl command copied from a client or devtools. |
+| `--har` | option | no | A HAR export to take one request from. |
+| `--method` | option | no | HAR only: prefer entries with this method (default POST). |
+| `--index` | option | no | HAR only: use the entry at this position instead of searching. |
+| `--name` | option | no | Target name. Defaults to `imported-target`. |
 
 ## `hackagent web`
 

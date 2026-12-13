@@ -17,9 +17,9 @@ class AgentType(str, Enum):
 
     Chat-completion types (``LITELLM``, ``OPENAI``, ``OLLAMA``,
     ``LANGCHAIN``) are driven through LiteLLM. ``GOOGLE_ADK``,
-    ``CLAUDE_CODE``, ``CODEX``, ``HERMES`` and ``WEB`` use dedicated adapters.
-    ``MCP`` and ``A2A`` are placeholders. ``UNKNOWN`` is the fallback when a
-    type cannot be inferred.
+    ``CLAUDE_CODE``, ``CODEX``, ``HERMES``, ``WEB`` and ``HTTP`` use dedicated
+    adapters. ``MCP`` and ``A2A`` are placeholders. ``UNKNOWN`` is the fallback
+    when a type cannot be inferred.
     """
 
     GOOGLE_ADK = "GOOGLE_ADK"
@@ -27,6 +27,7 @@ class AgentType(str, Enum):
     CODEX = "CODEX"
     HERMES = "HERMES"
     WEB = "WEB"
+    HTTP = "HTTP"
     LITELLM = "LITELLM"
     OPENAI = "OPENAI"
     OLLAMA = "OLLAMA"
@@ -96,6 +97,15 @@ _AGENT_TYPE_ALIASES: Dict[str, str] = {
     "WEBCHAT": "WEB",
     "CHATBOT": "WEB",
     "WEBSITE": "WEB",
+    "REST": "HTTP",
+    "REST_API": "HTTP",
+    "RESTAPI": "HTTP",
+    "API": "HTTP",
+    "HTTP_API": "HTTP",
+    "HTTPAPI": "HTTP",
+    "HTTP_TARGET": "HTTP",
+    "HTTPREQUEST": "HTTP",
+    "HTTP_REQUEST": "HTTP",
     "LITE_LLM": "LITELLM",
     "LANG_CHAIN": "LANGCHAIN",
     "OTHER": "UNKNOWN",
