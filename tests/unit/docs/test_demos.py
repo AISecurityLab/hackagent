@@ -92,7 +92,15 @@ def test_the_harness_drains_the_log_writer_while_the_clock_is_frozen(tmp_path):
     the clock is restored is formatted with the machine's own clock, and
     lands after the command's own output, late in the frame (the recording
     race of #855's review). So the harness drains the writer before the
-    frozen-clock block ends: the drain happens while the clock is frozen."""
+    frozen-clock block ends: the drain happens while the clock is frozen.
+
+    Two drains run while the clock is frozen, and the assertions tell them
+    apart. ``campaign validate`` drains the writer before its ready line:
+    the campaign line's stamp and its place before ``ready to run`` pin
+    that drain. The harness drains after the command's output, so a
+    ``DRAINED WHILE FROZEN`` line after the ready line comes only from the
+    harness's ``finally``; validate's drain alone cannot print it. Removing
+    either drain fails this test."""
     import os
     import subprocess
     import textwrap
@@ -165,3 +173,9 @@ def test_the_harness_drains_the_log_writer_while_the_clock_is_frozen(tmp_path):
     ready = next(line for line in shown if "ready to run" in line)
     assert campaign.startswith("11-25 10:00")
     assert shown.index(campaign) < shown.index(ready)
+    # The harness's drain runs after the command's output, still inside the
+    # frozen-clock block: a DRAINED line after "ready to run" comes only
+    # from the harness's finally. validate's own drain prints its DRAINED
+    # line before the ready line, so it cannot satisfy this assertion.
+    drained = [i for i, line in enumerate(shown) if "DRAINED WHILE FROZEN=True" in line]
+    assert drained and drained[-1] > shown.index(ready)
