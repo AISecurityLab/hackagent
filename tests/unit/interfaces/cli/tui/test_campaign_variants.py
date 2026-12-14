@@ -25,7 +25,7 @@ from hackagent.interfaces.tui.views.campaign.draft import CampaignDraft
 from hackagent.interfaces.tui.views.campaign.form import FieldRow
 from hackagent.interfaces.tui.views.campaign.outline import build_outline
 
-from .pilot_steps import panel_ready, until, walk_to
+from .pilot_steps import open_a_new_campaign, panel_ready, until, walk_to
 
 WIDE = (140, 45)
 
@@ -189,7 +189,7 @@ class TestTheTagSurvivesEditing:
 
     async def _dataset_panel(self, app, pilot) -> CampaignBuilder:
         await pilot.pause()
-        await pilot.press("enter", "enter")  # Campaign, then New
+        await open_a_new_campaign(pilot, app)
         await until(pilot, lambda: app.query(CampaignBuilder))
         builder = app.query_one(CampaignBuilder)
         if not await walk_to(pilot, builder, ("dataset",)):

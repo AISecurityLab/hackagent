@@ -19,7 +19,7 @@ from textual.widgets import Button, Input, OptionList, Tree
 
 from hackagent.interfaces.cli.config import CLIConfig
 
-from .pilot_steps import until, walk_to
+from .pilot_steps import open_a_new_campaign, until, walk_to
 from hackagent.interfaces.tui.app import HackAgentTUI
 from hackagent.interfaces.tui.views.campaign import CampaignBuilder
 from hackagent.interfaces.tui.views.campaign.draft import CampaignDraft
@@ -127,7 +127,7 @@ class TestShell:
         app = HackAgentTUI(cli_config)
         async with app.run_test(size=WIDE) as pilot:
             await pilot.pause()
-            await pilot.press("enter", "enter")
+            await open_a_new_campaign(pilot, app)
             await _until(pilot, lambda: "ready to run" in _rendered(app)[0])
             rows = _rendered(app)
 
@@ -246,7 +246,7 @@ class TestWelcome:
         app = HackAgentTUI(cli_config)
         async with app.run_test(size=WIDE) as pilot:
             await pilot.pause()
-            await pilot.press("enter", "enter")
+            await open_a_new_campaign(pilot, app)
             await pilot.pause()
 
             assert not isinstance(app.screen, WelcomeScreen)
@@ -637,7 +637,7 @@ class TestRunView:
 
     async def _builder(self, app, pilot):
         await pilot.pause()
-        await pilot.press("enter", "enter")
+        await open_a_new_campaign(pilot, app)
         await pilot.pause()
         return app.query_one(CampaignBuilder)
 
@@ -745,7 +745,7 @@ class TestKeysThatMustNotBeShadowed:
         app = HackAgentTUI(cli_config)
         async with app.run_test(size=WIDE) as pilot:
             await pilot.pause()
-            await pilot.press("enter", "enter")  # Campaign, then New
+            await open_a_new_campaign(pilot, app)
             await pilot.pause()
             # Focus a text field directly: this is about what a focused
             # editor swallows, not about where Tab happens to land. On a slow
@@ -778,7 +778,7 @@ class TestPanelsAreBoxed:
 
     async def _panel(self, app, pilot, root) -> CampaignBuilder:
         await pilot.pause()
-        await pilot.press("enter", "enter")  # Campaign, then New
+        await open_a_new_campaign(pilot, app)
         await until(pilot, lambda: app.query(CampaignBuilder))
         builder = app.query_one(CampaignBuilder)
         if not await walk_to(pilot, builder, root):
@@ -857,7 +857,7 @@ async def test_a_field_row_being_torn_down_can_still_refresh(cli_config):
     app = HackAgentTUI(cli_config)
     async with app.run_test(size=WIDE) as pilot:
         await pilot.pause()
-        await pilot.press("enter", "enter")
+        await open_a_new_campaign(pilot, app)
         await pilot.pause()
         row = app.screen.query(FieldRow).first()
         await row.remove_children()
