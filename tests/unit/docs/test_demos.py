@@ -110,7 +110,10 @@ def test_the_harness_drains_the_log_writer_while_the_clock_is_frozen(tmp_path):
         real_flush = logging_setup.flush_logs
 
         def flush_and_report():
-            print("DRAINED WHILE FROZEN=%s" % (core.time is not time))
+            # Same stream as the log writer's: the test merges stdout and
+            # stderr into one pipe, and a print on stdout can otherwise
+            # interleave into the writer's line.
+            sys.stderr.write("DRAINED WHILE FROZEN=%s\\n" % (core.time is not time))
             real_flush()
 
         logging_setup.flush_logs = flush_and_report
@@ -132,7 +135,7 @@ def test_the_harness_drains_the_log_writer_while_the_clock_is_frozen(tmp_path):
         }
     )
 
-    def harness(*argv: str) -> str:
+    def harness(*argv: str) -> subprocess.CompletedProcess[str]:
         done = subprocess.run(
             [
                 sys.executable,
@@ -148,10 +151,11 @@ def test_the_harness_drains_the_log_writer_while_the_clock_is_frozen(tmp_path):
             text=True,
             check=False,
         )
-        return done.stdout
+        return done
 
-    harness("examples", "copy", "ollama/h4rm3l-demo", "campaign.yaml")
-    printed = harness("campaign", "validate", "campaign.yaml")
+    setup = harness("examples", "copy", "ollama/h4rm3l-demo", "campaign.yaml")
+    assert setup.returncode == 0, setup.stdout
+    printed = harness("campaign", "validate", "campaign.yaml").stdout
 
     assert "DRAINED WHILE FROZEN=True" in printed
     # And what the command printed carries the frozen clock, not the
