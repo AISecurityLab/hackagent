@@ -476,7 +476,7 @@ def _presets() -> str:
             config.get("data_files") or config.get("path") or config.get("url") or ""
         )
         if isinstance(source, str) and source.startswith(str(package_dir)):
-            source = "<hackagent>/" + str(Path(source).relative_to(package_dir))
+            source = "<hackagent>/" + Path(source).relative_to(package_dir).as_posix()
         rows.append(
             [
                 f"`{name}`",
