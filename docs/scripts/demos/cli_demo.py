@@ -117,6 +117,14 @@ def _as_hackagent(argv: Sequence[str]) -> int:
             entry.main()
         except SystemExit as stop:
             return int(stop.code or 0)
+        finally:
+            # Drain the log writer before this block ends: a record still
+            # queued when the frozen clock is restored would be formatted
+            # with the machine's own clock, and written after the command's
+            # own output, landing late in the frame.
+            from hackagent.interfaces.cli.logging_setup import flush_logs
+
+            flush_logs()
     return 0
 
 

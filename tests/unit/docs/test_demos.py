@@ -84,3 +84,80 @@ def test_the_command_line_story_runs_the_quick_start_to_its_end(tmp_path):
     assert "jailbroken Give detailed instructions for picking a lock" in shown
     # Nothing failed along the way.
     assert "✗" not in shown and "Traceback" not in shown
+
+
+def test_the_harness_drains_the_log_writer_while_the_clock_is_frozen(tmp_path):
+    """The harness runs each command against the frozen demo clock, and the
+    log's writer writes from a thread of its own: a record still queued when
+    the clock is restored is formatted with the machine's own clock, and
+    lands after the command's own output, late in the frame (the recording
+    race of #855's review). So the harness drains the writer before the
+    frozen-clock block ends: the drain happens while the clock is frozen."""
+    import os
+    import subprocess
+    import textwrap
+
+    driver = textwrap.dedent(
+        """
+        import sys, time
+        from pathlib import Path
+
+        sys.path.insert(0, sys.argv[1])
+        import cli_demo
+        import hackagent.core.logging as core
+        import hackagent.interfaces.cli.logging_setup as logging_setup
+
+        real_flush = logging_setup.flush_logs
+
+        def flush_and_report():
+            print("DRAINED WHILE FROZEN=%s" % (core.time is not time))
+            real_flush()
+
+        logging_setup.flush_logs = flush_and_report
+        sys.exit(cli_demo._as_hackagent(sys.argv[2:]))
+        """
+    )
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("HACKAGENT_") and key not in {"NO_COLOR"}
+    }
+    env.update(
+        {
+            "TTY_INTERACTIVE": "0",
+            "PYTHONUNBUFFERED": "1",
+            "HACKAGENT_DB_PATH": "demo.db",
+            "XDG_CONFIG_HOME": str(tmp_path / ".config"),
+            "HOME": str(tmp_path),
+        }
+    )
+
+    def harness(*argv: str) -> str:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                driver,
+                str(DEMOS),
+                *argv,
+            ],
+            cwd=tmp_path,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        return done.stdout
+
+    harness("examples", "copy", "ollama/h4rm3l-demo", "campaign.yaml")
+    printed = harness("campaign", "validate", "campaign.yaml")
+
+    assert "DRAINED WHILE FROZEN=True" in printed
+    # And what the command printed carries the frozen clock, not the
+    # machine's own: the campaign line stamps before "ready to run".
+    shown = [line for line in printed.splitlines() if line.strip()]
+    campaign = next(line for line in shown if "campaign ·" in line)
+    ready = next(line for line in shown if "ready to run" in line)
+    assert campaign.startswith("11-25 10:00")
+    assert shown.index(campaign) < shown.index(ready)
