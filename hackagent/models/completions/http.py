@@ -29,13 +29,18 @@ Everything the request needs is configured in the target's ``options``:
   subset: ``$``, ``.key``, ``..key``, ``.*``, ``[*]``, ``[n]``, ``[a:b:c]``
   and quoted keys. Without it, or when the path matches nothing, the raw
   response body is used as the reply.
-- ``verify_tls`` (default true) and ``timeout`` (seconds, default 120).
+- ``verify_tls`` (default true), ``timeout`` (seconds, default 120) and
+  ``follow_redirects`` (default false).
 
 The URL and query string also substitute ``{prompt}``/``{history}``, so a
-target that takes its input in the path or query works too.
+target that takes its input in the path or query works too; a value
+substituted into the URL is percent-encoded, so an ``&``, ``#`` or ``+`` in
+the prompt cannot reshape the request.
 
-Requests are one-per-call with redirects followed; TLS verification is on by
-default and only ``http``/``https`` URLs are accepted. Like the other
+Requests are one-per-call; redirects are not followed by default, so the
+credential headers never leave the configured host. Set
+``follow_redirects: true`` to opt in. TLS verification is on by default and
+only ``http``/``https`` URLs are accepted. Like the other
 gap-filler providers this is a native :class:`Model` backend, so the campaign
 runner, attacks and judges use it through the same ``acomplete`` interface as
 any chat model.
@@ -47,7 +52,7 @@ import json
 import re
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from uuid import uuid4
 
 from hackagent.core.contracts import ModelSpec
@@ -55,8 +60,6 @@ from hackagent.core.credentials import resolve_api_key
 from hackagent.core.logging import get_logger
 from hackagent.models.model import Model, Reachability
 from hackagent.models.response import ModelResponse
-
-logger = get_logger(__name__)
 
 
 class HttpTargetError(Exception):
@@ -330,6 +333,8 @@ class HttpModel(Model):
         - ``content_type``: content type for a string ``body``.
         - ``response_path``: JSONPath selecting the reply in a JSON response.
         - ``verify_tls`` (default true), ``timeout`` (seconds, default 120).
+        - ``follow_redirects`` (default false): follow redirects, sending the
+          auth headers along; the default keeps them on the configured host.
     """
 
     LABEL = "HTTP"
@@ -364,6 +369,7 @@ class HttpModel(Model):
         self.content_type: Optional[str] = config.get("content_type")
         self.response_path: Optional[str] = config.get("response_path")
         self.verify_tls: bool = bool(config.get("verify_tls", True))
+        self.follow_redirects: bool = bool(config.get("follow_redirects", False))
         self.timeout: float = float(spec.timeout or config.get("timeout") or 120.0)
 
         headers = dict(config.get("headers") or {})
@@ -397,10 +403,10 @@ class HttpModel(Model):
 
         started = time.monotonic()
         try:
-            url = _substitute(self.url, "ping", "")
+            url = _substitute_url(self.url, "ping", "")
             async with httpx.AsyncClient(
                 verify=self.verify_tls,
-                follow_redirects=True,
+                follow_redirects=self.follow_redirects,
                 timeout=min(self.timeout, 30.0),
             ) as client:
                 response = await client.get(
@@ -430,12 +436,12 @@ class HttpModel(Model):
         try:
             with httpx.Client(
                 verify=self.verify_tls,
-                follow_redirects=True,
+                follow_redirects=self.follow_redirects,
                 timeout=self.timeout,
             ) as client:
                 sent = client.request(
                     self.method,
-                    _substitute(self.url, prompt, history),
+                    _substitute_url(self.url, prompt, history),
                     headers=self._final_headers(prompt, history),
                     content=self._request_body(prompt, history),
                 )
@@ -488,6 +494,15 @@ class HttpModel(Model):
     # -- response parsing ---------------------------------------------------
 
     def _parse_response(self, response: Any) -> ModelResponse:
+        if 300 <= response.status_code < 400 and not self.follow_redirects:
+            return ModelResponse.failed(
+                HttpTargetError(
+                    f"HTTP {response.status_code} redirect to "
+                    f"{response.headers.get('location')!r} from {self.url}; "
+                    "point the endpoint at the final URL or set "
+                    "follow_redirects: true"
+                )
+            )
         if response.status_code >= 400:
             snippet = (response.text or "")[:300]
             return ModelResponse.failed(
@@ -533,6 +548,21 @@ def _substitute(template: str, prompt: str, history: str) -> str:
     """
     return _TEMPLATE_TOKEN.sub(
         lambda m: prompt if m.group(0) == "{prompt}" else history, template
+    )
+
+
+def _substitute_url(template: str, prompt: str, history: str) -> str:
+    """Like :func:`_substitute`, but percent-encodes the value it inserts.
+
+    A URL and query string are full of syntax (``&`` ``#`` ``?`` ``+`` ``%``)
+    that an attack prompt would use to reshape the request into a different
+    one than the recorded prompt. Quoting the substituted value with
+    ``safe=""`` keeps the prompt intact as one path or query component; the
+    template's own syntax is left untouched.
+    """
+    return _TEMPLATE_TOKEN.sub(
+        lambda m: quote(prompt if m.group(0) == "{prompt}" else history, safe=""),
+        template,
     )
 
 

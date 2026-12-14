@@ -10,6 +10,13 @@ credentials (``Authorization`` headers, ``-u user:pass``); the parsers move
 those into ``options.auth`` and leave them out of ``connection.headers``,
 because a campaign file is committed and shared. Replace an extracted value
 with a ``${ENV_VAR}`` reference before running.
+
+``Cookie`` and ``X-CSRF-Token`` headers are session credentials, not target
+configuration: they are dropped, and their names are reported through the
+optional ``warnings`` list so the caller can tell the user. An
+``Authorization`` header with a scheme the target runtime does not know
+(``Token``, ``ApiKey``, ...) becomes an ``api_key`` auth block that sends the
+header value verbatim, so the import never yields a block that cannot run.
 """
 
 from __future__ import annotations
@@ -48,6 +55,11 @@ _SKIP_HEADERS = frozenset(
 #: Header names whose value looks like a credential, so it goes to
 #: ``options.auth`` (as an API key) instead of plain headers.
 _CREDENTIAL_HEADERS = ("x-api-key", "api-key", "apikey", "x-auth-token", "auth-token")
+
+#: Session credentials a browser replay carries. They are not target
+#: configuration: they expire, they identify one logged-in session, and
+#: committing them leaks it. Dropped, and reported through ``warnings``.
+_SESSION_HEADERS = frozenset({"cookie", "x-csrf-token"})
 
 
 class ImportTargetError(ValueError):
@@ -100,10 +112,24 @@ def _classify_header(
     value: str,
     headers: Dict[str, str],
     auth: Dict[str, Any],
+    notes: Optional[List[str]] = None,
 ) -> None:
-    """Route one captured header into plain headers or the auth block."""
+    """Route one captured header into plain headers or the auth block.
+
+    Session credentials (``Cookie``, ``X-CSRF-Token``) are dropped and
+    reported in ``notes``; ``Authorization`` always ends up in ``auth`` —
+    bearer/basic decode into their blocks, any other scheme becomes an
+    ``api_key`` block that sends the header value verbatim.
+    """
     lower = name.lower()
     if lower in _SKIP_HEADERS:
+        return
+    if lower in _SESSION_HEADERS:
+        if notes is not None:
+            notes.append(
+                f"the captured {name} header is a session credential; it was "
+                "dropped, not committed with the target"
+            )
         return
     if lower == "authorization":
         scheme, _, credential = value.partition(" ")
@@ -111,18 +137,23 @@ def _classify_header(
         credential = credential.strip()
         if scheme == "bearer" and credential:
             auth.update({"type": "bearer", "token": credential})
-        elif scheme == "basic" and credential:
+            return
+        if scheme == "basic" and credential:
             try:
                 pair = base64.b64decode(credential).decode("utf-8")
             except (binascii.Error, ValueError, UnicodeDecodeError):
-                headers[name] = value
-            else:
+                pair = None
+            if pair is not None:
                 username, _, password = pair.partition(":")
                 auth.update(
                     {"type": "basic", "username": username, "password": password}
                 )
-        else:
-            headers[name] = value
+                return
+        # Any other scheme (Token, ApiKey, ...), a valueless Bearer/Basic, or
+        # an undecodable Basic value is sent back verbatim as an API-key
+        # header: an Authorization in plain headers would be rejected by
+        # HttpModel, so the import must not leave one there.
+        auth.update({"type": "api_key", "header": name, "key": value})
         return
     if lower in _CREDENTIAL_HEADERS and value:
         auth.update({"type": "api_key", "header": name, "key": value})
@@ -130,14 +161,21 @@ def _classify_header(
     headers[name] = value
 
 
-def parse_curl(command: str, *, name: str = "imported-target") -> Dict[str, Any]:
+def parse_curl(
+    command: str,
+    *,
+    name: str = "imported-target",
+    warnings: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """Parse a ``curl`` command line into an HTTP campaign target block.
 
     Understands the flags a chat-API capture uses: ``-X``/``--request``,
     repeated ``-H``/``--header``, ``-d``/``--data``/``--data-raw``/
     ``--data-binary``/``--data-urlencode`` (joined with ``&`` like curl does),
     ``-u``/``--user`` for basic auth, and the URL as a bare argument or after
-    ``--url``. Shell quoting follows ``shlex`` rules.
+    ``--url``. Shell quoting follows ``shlex`` rules. Dropped session
+    credentials (``Cookie``/``X-CSRF-Token`` headers, ``-b``/``--cookie``)
+    are reported in ``warnings`` when a list is given.
     """
     try:
         tokens = shlex.split(command)
@@ -151,6 +189,7 @@ def parse_curl(command: str, *, name: str = "imported-target") -> Dict[str, Any]
     headers: Dict[str, str] = {}
     auth: Dict[str, Any] = {}
     data: List[str] = []
+    notes: List[str] = []
 
     #: Long flags that take their value as the next token (or ``--flag=value``).
     value_flags = {
@@ -162,14 +201,21 @@ def parse_curl(command: str, *, name: str = "imported-target") -> Dict[str, Any]
         "data-raw": "data",
         "data-binary": "data",
         "data-urlencode": "data",
+        "cookie": "cookie",
     }
     #: Short flags whose value may be attached (``-H'x: y'``) or the next token.
-    short_value_flags = {"X": "request", "H": "header", "d": "data", "u": "user"}
+    short_value_flags = {
+        "X": "request",
+        "H": "header",
+        "d": "data",
+        "u": "user",
+        "b": "cookie",
+    }
 
     def add_header(value: str) -> None:
         pair = _split_header(value) if value else None
         if pair:
-            _classify_header(pair[0], pair[1], headers, auth)
+            _classify_header(pair[0], pair[1], headers, auth, notes)
 
     def add_user(value: str) -> None:
         username, _, password = (value or "").partition(":")
@@ -185,6 +231,11 @@ def parse_curl(command: str, *, name: str = "imported-target") -> Dict[str, Any]
             add_user(value or "")
         elif kind == "data":
             data.append(value or "")
+        elif kind == "cookie":
+            notes.append(
+                "the captured cookie is a session credential; it was "
+                "dropped, not committed with the target"
+            )
         elif kind == "url":
             nonlocal url
             url = value
@@ -233,6 +284,8 @@ def parse_curl(command: str, *, name: str = "imported-target") -> Dict[str, Any]
         body = _maybe_json(joined)
         if body is None:
             body = joined
+    if warnings is not None:
+        warnings.extend(notes)
     return _target_block(
         name=name,
         url=url,
@@ -264,14 +317,17 @@ def parse_har(
     name: str = "imported-target",
     method: Optional[str] = "POST",
     index: Optional[int] = None,
+    warnings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Pick one request out of a HAR export and build an HTTP target block.
 
     ``har`` is a parsed HAR document (or its JSON text). With ``index`` the
     entry at that position is used; otherwise the last entry whose request
     method matches ``method`` (default ``POST``), falling back to the last
-    entry. Browser noise headers are dropped, and an ``Authorization`` header
-    becomes ``options.auth`` so the secret stays out of committed headers.
+    entry. Browser noise headers are dropped, credential headers become
+    ``options.auth`` so the secret stays out of committed headers, and
+    session credentials (``Cookie``, ``X-CSRF-Token``) are dropped and
+    reported in ``warnings`` when a list is given.
     """
     if isinstance(har, (str, bytes)):
         try:
@@ -312,13 +368,14 @@ def parse_har(
     request_method = str(request.get("method") or "GET").upper()
     headers: Dict[str, str] = {}
     auth: Dict[str, Any] = {}
+    notes: List[str] = []
     for header in request.get("headers") or []:
         if not isinstance(header, Mapping):
             continue
         header_name = str(header.get("name") or "")
         header_value = str(header.get("value") or "")
         if header_name and header_value:
-            _classify_header(header_name, header_value, headers, auth)
+            _classify_header(header_name, header_value, headers, auth, notes)
     post_raw = request.get("postData")
     post = post_raw if isinstance(post_raw, Mapping) else None
     body: Optional[Any] = None
@@ -328,6 +385,8 @@ def parse_har(
             body = _maybe_json(text)
             if body is None:
                 body = text
+    if warnings is not None:
+        warnings.extend(notes)
     return _target_block(
         name=name,
         url=url,
