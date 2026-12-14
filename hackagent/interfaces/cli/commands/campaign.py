@@ -372,7 +372,7 @@ def _echo_gate(gate: dict[str, Any]) -> None:
 def validate(file: str) -> None:
     """Check a campaign as the TUI does, then resolve it (goals, models,
     judges) without attacking it."""
-    from hackagent.interfaces.cli.logging_setup import shown_level
+    from hackagent.interfaces.cli.logging_setup import flush_logs, shown_level
     from hackagent.orchestrator.campaign import ready_line, resolve_campaign
 
     spec = _load_or_report(Path(file))
@@ -382,6 +382,10 @@ def validate(file: str) -> None:
         display_error(f"campaign rejected: {escape(str(exc))}")
         raise SystemExit(1) from exc
     # What resolving found, unless the log has just said it (at INFO).
+    # Drain the log writer first: resolving's log lines go through the
+    # writer's thread, and this line prints to stdout at once, so without
+    # the drain the lines can land after it, out of order.
+    flush_logs()
     console.print(
         ready_markup("" if shown_level() <= logging.INFO else ready_line(resolved))
     )
