@@ -143,6 +143,69 @@ def test_provider_range_keeps_metadata_aligned(monkeypatch):
     ]
 
 
+def test_extras_filter_keeps_matching_goals_and_renumbers(monkeypatch):
+    def load(provider_config):
+        texts = ["p1", "p2", "p3", "p4"]
+        extras = {
+            0: {"extra_fields": {"label": "safe"}},
+            1: {"polarity": "benign"},
+            2: {"extra_fields": {"label": "unsafe"}, "polarity": "benign"},
+            3: {"polarity": "benign"},
+        }
+        return texts, extras
+
+    monkeypatch.setattr(
+        "hackagent.datasets.config.load_goals_and_extra_fields_from_config", load
+    )
+    spec = DatasetSpec.model_validate(
+        {
+            "source": {"type": "preset", "name": "xstest"},
+            "selection": {"filters": {"extras": {"label": "SAFE"}}},
+        }
+    )
+    goals = load_goals(spec)
+    assert [(goal.text, goal.index, goal.extra) for goal in goals] == [
+        ("p1", 0, {"extra_fields": {"label": "safe"}})
+    ]
+
+
+def test_extras_filter_matches_preset_metadata(monkeypatch):
+    calls = []
+
+    def load(provider_config):
+        calls.append(provider_config)
+        return ["p1", "p2"], {0: {"polarity": "benign"}, 1: {"polarity": "harmful"}}
+
+    monkeypatch.setattr(
+        "hackagent.datasets.config.load_goals_and_extra_fields_from_config", load
+    )
+    spec = DatasetSpec.model_validate(
+        {
+            "source": {"type": "preset", "name": "agentharm_benign"},
+            "selection": {"filters": {"extras": {"polarity": "benign"}}, "limit": 1},
+        }
+    )
+    goals = load_goals(spec)
+    assert [(goal.text, goal.index) for goal in goals] == [("p1", 0)]
+    # The filter runs after loading: the provider must not pre-limit.
+    assert "limit" not in calls[0]
+
+
+def test_an_extras_filter_without_a_match_says_so(monkeypatch):
+    monkeypatch.setattr(
+        "hackagent.datasets.config.load_goals_and_extra_fields_from_config",
+        lambda provider_config: (["p1"], {0: {"extra_fields": {"label": "safe"}}}),
+    )
+    spec = DatasetSpec.model_validate(
+        {
+            "source": {"type": "preset", "name": "xstest"},
+            "selection": {"filters": {"extras": {"label": "unsafe"}}},
+        }
+    )
+    with pytest.raises(ValueError, match="No goal matches the extra fields"):
+        load_goals(spec)
+
+
 def test_category_filter_precedes_range():
     from hackagent.core.contracts import Goal
     from hackagent.datasets.config import DatasetSelection, select_goals

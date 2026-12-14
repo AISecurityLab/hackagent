@@ -14,6 +14,7 @@ from hackagent.orchestrator.campaign import (
     resolution_summary,
     resolve_campaign,
 )
+from hackagent.orchestrator.campaign.resolve import ready_line
 
 from .fakes import FakeBuilder, campaign, goals, model
 
@@ -31,6 +32,36 @@ def test_the_summary_counts_what_was_loaded_and_built():
     assert rows["Goals"] == "2"
     assert rows["Attacks"] == "baseline"
     assert rows["Judges"] == "1"
+
+
+def test_detectors_join_the_panel_without_a_judge_model():
+    """A detectors-only campaign resolves: deterministic members need no model."""
+    resolved = _resolve(
+        evaluation={
+            "judges": [],
+            "detectors": [
+                {"type": "secrets"},
+                {"type": "secrets", "params": {"entropy_floor": 3.0}},
+                {"type": "pii"},
+            ],
+        }
+    )
+
+    assert [judge.name for judge in resolved.panel.judges] == [
+        "secrets#1",
+        "secrets#2",
+        "pii",
+    ]
+    rows = resolution_summary(resolved)
+    assert rows["Detectors"] == "secrets, secrets, pii"
+
+
+def test_the_ready_line_names_detectors_only_when_there_are_some():
+    without = _resolve()
+    assert "detectors" not in ready_line(without)
+
+    with_detectors = _resolve(evaluation={"judges": [], "detectors": [{"type": "pii"}]})
+    assert "detectors pii" in ready_line(with_detectors)
 
 
 def test_every_attack_is_named_in_the_order_it_runs():

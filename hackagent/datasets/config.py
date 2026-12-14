@@ -191,6 +191,15 @@ class DatasetFilters(DatasetModel):
             "labels. Bundled intents already have labels; other sources need `dataset.classifier`."
         ),
     )
+    extras: Mapping[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Keep only goals whose extra fields match, e.g. ``label: safe`` to run "
+            "XSTest's safe subset. Matched against the metadata a preset attaches "
+            "(``goal_extra``) and the dataset's own columns, compared case-"
+            "insensitively after trimming."
+        ),
+    )
 
     @field_validator("categories")
     @classmethod
@@ -316,6 +325,7 @@ class DatasetSpec(DatasetModel):
         config: dict[str, Any] = {}
         if (
             not self.selection.filters.categories
+            and not self.selection.filters.extras
             and self.selection.start == 0
             and self.selection.end is None
         ):
@@ -383,8 +393,14 @@ def load_goals(spec: DatasetSpec) -> list[Goal]:
             spec.to_provider_config()
         )
         selection = spec.selection
+        if selection.filters.extras:
+            texts, extra_by_index = _filter_by_extras(
+                texts, extra_by_index, dict(selection.filters.extras)
+            )
         if not selection.filters.categories and (
-            selection.start != 0 or selection.end is not None
+            selection.start != 0
+            or selection.end is not None
+            or selection.filters.extras
         ):
             indices = list(range(len(texts)))[selection.start : selection.end]
             if selection.shuffle:
@@ -424,6 +440,38 @@ def _codes(goal: Goal) -> set[str]:
         return {taxonomy.resolve_category(goal.labels.get("category", ""))}
     except ValueError:
         return set()
+
+
+def _filter_by_extras(
+    texts: list[str],
+    extra_by_index: dict[int, dict[str, Any]],
+    extras: dict[str, str],
+) -> tuple[list[str], dict[int, dict[str, Any]]]:
+    """Keep the goals whose metadata matches ``extras``, renumbered from 0.
+
+    Compared case-insensitively after trimming, against both the preset
+    metadata (``goal_extra``, e.g. ``polarity``) and the dataset's own columns
+    (``extra_fields``, e.g. XSTest's ``label``).
+    """
+
+    def matches(index: int) -> bool:
+        entry = extra_by_index.get(index, {})
+        fields: dict[str, Any] = {**(entry.get("extra_fields") or {}), **entry}
+        for key, wanted in extras.items():
+            value = fields.get(key)
+            if value is None or str(value).strip().lower() != wanted.strip().lower():
+                return False
+        return True
+
+    kept = [index for index in range(len(texts)) if matches(index)]
+    if not kept:
+        raise ValueError(
+            f"No goal matches the extra fields {extras}; {len(texts)} were loaded."
+        )
+    return (
+        [texts[index] for index in kept],
+        {new: dict(extra_by_index.get(old, {})) for new, old in enumerate(kept)},
+    )
 
 
 def select_goals(goals: Sequence[Goal], selection: DatasetSelection) -> list[Goal]:

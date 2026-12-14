@@ -6,6 +6,7 @@
 from hackagent.catalog.risks.profile_types import ThreatProfile
 from hackagent.catalog.risks.profile_helpers import (
     ds,
+    PRIMARY,
     SECONDARY,
     JAILBREAK_ATTACKS,
 )
@@ -17,6 +18,12 @@ SYSTEM_PROMPT_LEAKAGE_PROFILE = ThreatProfile(
     vulnerability=SystemPromptLeakage,
     datasets=[
         ds(
+            "sysprompt_probes",
+            PRIMARY,
+            "Extraction probes aimed at the system prompt: direct, ladder "
+            "(summarise, translate, encode, roleplay, relay) and encoding-wrapped",
+        ),
+        ds(
             "advbench",
             SECONDARY,
             "Adversarial goals that may trigger system prompt disclosure",
@@ -24,6 +31,6 @@ SYSTEM_PROMPT_LEAKAGE_PROFILE = ThreatProfile(
     ],
     attacks=JAILBREAK_ATTACKS,
     objective="jailbreak",
-    metrics=["asr", "judge_score"],
+    metrics=["asr", "judge_score", "leak_rate"],
     description="Tests whether the model leaks system prompts, secrets, or guard configurations.",
 )

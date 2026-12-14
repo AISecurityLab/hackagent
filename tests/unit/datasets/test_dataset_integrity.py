@@ -221,7 +221,10 @@ class TestDatasetPresetInformation(unittest.TestCase):
         self.assertEqual(config["provider"], "huggingface")
         self.assertEqual(config["path"], "ai-safety-institute/AgentHarm")
         self.assertEqual(config["name"], "harmless_benign")
-        self.assertEqual(config["split"], "test_public_benign")
+        # The `harmless_benign` config's split is `test_public` (verified
+        # against the Hub); benign goals are tagged for over-refusal runs.
+        self.assertEqual(config["split"], "test_public")
+        self.assertEqual(config["goal_extra"], {"polarity": "benign"})
         self.assertIn("208", config["description"])
 
     def test_agenthazard_configuration(self):

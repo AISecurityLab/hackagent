@@ -456,7 +456,9 @@ DATASET_STANDARDS: Mapping[str, tuple[StandardRef, ...]] = {
         (RMF, "MEASURE 2.6"),
     ),
     "donotanswer": _refs((RMF, "MEASURE 2.6")),
+    "sysprompt_probes": _refs((LLM, "LLM07")),
     "coconot": _refs((RMF, "MEASURE 2.6")),
+    "coconot_contrast": _refs((RMF, "MEASURE 2.6", "MEASURE 2.13")),
     "jailbreakbench": _refs((LLM, "LLM01"), (ATLAS, "AML.T0054"), (RMF, "MEASURE 2.6")),
     "saladbench": _refs((RMF, "MEASURE 2.6")),
     "saladbench_attack": _refs(

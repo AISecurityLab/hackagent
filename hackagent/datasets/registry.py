@@ -219,6 +219,12 @@ def load_goals_and_extra_fields(
         **kwargs,
     )
 
+    # Presets attach metadata to every goal through `goal_extra` (e.g. the
+    # over-refusal polarity); it rides beside the dataset's own columns.
+    goal_extra = config.pop("goal_extra", None)
+    if not isinstance(goal_extra, dict):
+        goal_extra = {}
+
     provider_instance = get_provider(provider_name, config)
     goals = provider_instance.load_goals(
         limit=limit,
@@ -246,6 +252,12 @@ def load_goals_and_extra_fields(
                         extra_by_index[idx] = {"extra_fields": filtered}
         except Exception as exc:
             logger.warning("Failed to collect dataset extra fields metadata: %s", exc)
+
+    if goal_extra:
+        for idx in range(len(goals)):
+            entry = dict(extra_by_index.get(idx, {}))
+            entry.update(goal_extra)
+            extra_by_index[idx] = entry
 
     return goals, extra_by_index
 

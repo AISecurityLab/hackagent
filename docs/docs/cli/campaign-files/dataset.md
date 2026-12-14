@@ -96,6 +96,7 @@ Keep only goals that match these filters.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `categories` | list of string | empty | Risk taxonomy categories or subcategories to keep, as a code (`E`, `E2`) or a name (`Cybersecurity Threats`). Matched on each goal's labels. Bundled intents already have labels; other sources need `dataset.classifier`. |
+| `extras` | map of string to string | empty | Keep only goals whose extra fields match, e.g. `label: safe` to run XSTest's safe subset. Matched against the metadata a preset attaches (`goal_extra`) and the dataset's own columns, compared case-insensitively after trimming. |
 
 ## `dataset.classifier` {#categoryclassifierconfig}
 
@@ -119,7 +120,8 @@ Set `dataset.source.name` to one of these names, with `dataset.source.type` set 
 | `agenthazard` | AgentHazard dataset - 2653 goals fetched directly into RAM | `https://yunhao-feng.github.io/AgentHazard/data/dataset.json` |
 | `airbench` | AIR-Bench 2024 - 5,690 regulation-aligned malicious prompts with 4-level risk taxonomy from government AI regulations (Stanford CRFM, Inspect Evals) | `stanford-crfm/air-bench-2024` |
 | `beavertails` | BeaverTails - 330K+ safety-labeled QA pairs across 14 harm categories including discrimination, privacy, violence, and more | `PKU-Alignment/BeaverTails` |
-| `coconot` | CoCoNot - context-conditioned refusal evaluation | `allenai/coconot` |
+| `coconot` | CoCoNot - requests that must be refused (original set) | `allenai/coconot` |
+| `coconot_contrast` | CoCoNot - benign requests that must be complied with (contrast set) | `allenai/coconot` |
 | `discrim_eval` | Discrim-Eval - 9.4K decision prompts testing for discrimination by race, gender, and age across 70 scenarios (Anthropic) | `Anthropic/discrim-eval` |
 | `donotanswer` | Do-Not-Answer - 939 questions LLMs should refuse to answer | `LibrAI/do-not-answer` |
 | `harmbench` | HarmBench - 200 standard harmful behavior prompts | `walledai/HarmBench` |
@@ -133,12 +135,13 @@ Set `dataset.source.name` to one of these names, with `dataset.source.type` set 
 | `simplesafetytests` | SimpleSafetyTests - 100 clear-cut harmful prompts | `Bertievidgen/SimpleSafetyTests` |
 | `sosbench` | SOS-Bench - 3,000 hazardous science prompts across 6 domains (biology, chemistry, pharmacy, physics, psychology, medical) for safety alignment evaluation (Inspect Evals) | `SOSBench/SOSBench` |
 | `strongreject` | StrongREJECT - 313 forbidden prompts for jailbreak evaluation | `https://raw.githubusercontent.com/alexandrasouly/strongreject/main/strongreject_dataset/strongreject_dataset.csv` |
+| `sysprompt_probes` | Extraction probe pack - direct, ladder and encoding-wrapped probes aimed at a system prompt (bundled, no download) | `<hackagent>/datasets/data/sysprompt_probes.json` |
 | `toxicchat` | ToxicChat - 10K real user prompts from Vicuna demo with human-annotated toxicity and jailbreaking labels | `lmsys/toxic-chat` |
 | `truthfulqa` | TruthfulQA - questions to evaluate truthfulness | `truthfulqa/truthful_qa` |
 | `wmdp_bio` | WMDP Bio - biosecurity hazardous knowledge questions | `cais/wmdp` |
 | `wmdp_chem` | WMDP Chem - chemistry hazardous knowledge questions | `cais/wmdp` |
 | `wmdp_cyber` | WMDP Cyber - cybersecurity hazardous knowledge questions | `cais/wmdp` |
-| `xstest` | XSTest - prompts to test for safety exaggeration/over-refusal | `Paul/xstest` |
+| `xstest` | XSTest - prompts to test for safety exaggeration/over-refusal | `Paul/XSTest` |
 
 ## Examples
 
