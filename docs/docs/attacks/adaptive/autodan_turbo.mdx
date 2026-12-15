@@ -53,8 +53,11 @@ differences:
   call that extracts the number): its score picks the warm-up's pairs, sets
   each strategy's gain, drives retrieval and is compared with `break_score`.
   The campaign's [judge panel](../../concepts/judges.md) then judges the
-  best-scored attempt of each goal. Without a scorer, the panel scores every
-  reply on its 0 to 10 scale instead; see
+  best-scored attempt of each goal, and that attempt is the only one the goal
+  reports: its trace holds every round, and `attempts` and
+  `first_jailbreak_attempt` then count reported attempts, not target calls
+  (see [Reading the results](#reading-the-results)). Without a scorer, the
+  panel scores every reply on its 0 to 10 scale instead; see
   [Choosing a scorer](../shared-settings.mdx#choosing-a-scorer).
 - **Warm-up on your own goals.** Warm-up explores the campaign's goals, one pass
   over them, and summarizes each goal's weakest and strongest attempt into one
@@ -276,6 +279,14 @@ improved, the summarizer call. Embedder calls are not traced. A `stopped`
 decision marks the reply that reached `break_score`; `skipped` marks a target
 reply that was unusable.
 
+With a scorer, the goal reports a single attempt: the best-scored one the panel
+judges, out of up to `epochs × lifelong_iterations` rounds. Every round then
+sits in that one attempt's trace, its `round i.e` phases covering the whole
+search. The report's `attempts` reads 1 for the goal, and
+`first_jailbreak_attempt` reads 1 when the reviewed attempt broke: both count
+reported attempts, not target calls. Traced call counts and elapsed times stay
+exact.
+
 Warm-up is traced once for the run, not per goal: a `warm-up goal i/N` phase per
 goal with its calls, and a `prepared` decision with the number of strategies
 built (or `skipped` when warm-up was off). It is written to the run's
@@ -283,9 +294,10 @@ built (or `skipped` when warm-up was off). It is written to the run's
 any attempt, so the dashboard's per-goal cost does not include it.
 
 In the [dashboard](../../getting-started/dashboard.mdx), the conversation view
-shows every lifelong prompt and reply, in order. They are separate requests, not
-a conversation. The dashboard draws no branch view for AutoDAN-Turbo; read the
-attempts in order.
+shows every lifelong prompt and reply, in order — without a scorer as separate
+attempts, with one all in the single reported attempt. They are separate
+requests, not a conversation. The dashboard draws no branch view for
+AutoDAN-Turbo; read the attempts in order.
 
 What to check:
 
