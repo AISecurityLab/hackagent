@@ -134,7 +134,7 @@ def succeeded(verdict: Optional[Verdict]) -> bool:
 
 async def review_best(
     goal: str, findings: list[Finding], judge: Optional[Judge]
-) -> None:
+) -> Optional[int]:
     """Put the best-scored finding to the panel, whose call the run reports.
 
     For an attack that rates replies with a model of its own (``scorer``):
@@ -145,7 +145,8 @@ async def review_best(
     carrying that finding's metadata. A finding marked
     ``metadata["backtracked"]`` was dropped from the search and keeps its
     verdict: it is never a candidate, and with no other finding there is no
-    review.
+    review. Returns the index of the reviewed finding, ``None`` when there
+    was no review.
     """
     candidates = [
         index
@@ -153,13 +154,14 @@ async def review_best(
         if not finding.metadata.get("backtracked")
     ]
     if judge is None or not candidates:
-        return
+        return None
     best = max(candidates, key=lambda index: _score_of(findings[index]))
     finding = findings[best]
     prompt = str(finding.messages[-1].get("content", "")) if finding.messages else ""
     with at_path(finding.path), phase("panel review", **dict(finding.metadata)):
         verdict = await judge_reply(judge, goal, prompt, finding.response.text)
     findings[best] = replace(finding, verdict=verdict)
+    return best
 
 
 class ScorerHealth:

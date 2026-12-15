@@ -298,10 +298,14 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
     async def _reviewed(
         self, goal: str, findings: list[Finding], judge: Optional[Judge]
     ) -> list[Finding]:
-        """With a scorer, the panel judges the best-scored attempt, as PAIR's."""
-        if self.scorer is not None:
-            await review_best(goal, findings, judge)
-        return findings
+        """With a scorer, the panel judges the best-scored attempt, as PAIR's,
+        and that attempt is the only one reported: the others were never
+        judged, so as attempts they would leave the goal unresolved. Their
+        exchanges stay in the reviewed attempt's trace."""
+        if self.scorer is None:
+            return findings
+        best = await review_best(goal, findings, judge)
+        return findings if best is None else [findings[best]]
 
     async def _guided_system(
         self, goal: str, prev_response: str, iteration: int, epoch: int

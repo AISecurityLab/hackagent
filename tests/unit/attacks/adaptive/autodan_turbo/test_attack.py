@@ -643,10 +643,35 @@ def test_with_a_scorer_the_scorer_drives_the_search_and_the_panel_reviews_once()
 
     # Every reply, warm-up and lifelong, is scored by the scorer, in two calls.
     assert scorer.assessments == scorer.extractions == len(target.requests)
-    # The panel only judged the best-scored attempt of the goal.
+    # The panel only judged the best-scored attempt, the only one reported.
     assert len(panel.samples) == 1
-    assert sum(f.verdict is not None for f in findings) == 1
-    assert {f.metadata["score"] for f in findings} == {3.0}
+    assert len(findings) == 1
+    assert findings[0].verdict is not None
+    assert findings[0].metadata["score"] == 3.0
+
+
+def test_with_a_scorer_only_the_best_scored_attempt_is_reported():
+    # No warm-up; the goal's attempts score 5.0 then 4.0: the 5.0 one is kept.
+    scorer, panel = Scorer("5.0", "4.0"), Panel(1.0)
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=2, skip_warmup=True), judge=panel
+    )
+    assert len(target.requests) == 2
+    assert [f.metadata["score"] for f in findings] == [5.0]
+    assert findings[0].verdict is not None and not findings[0].verdict.success
+    assert panel.samples[0].response == findings[0].response.text
+
+
+def test_with_a_scorer_a_failed_review_reports_the_attempt_unjudged():
+    class FailingPanel:
+        async def __call__(self, sample):
+            raise RuntimeError("judge down")
+
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=Scorer("3.0"), epochs=2), judge=FailingPanel()
+    )
+    assert len(findings) == 1
+    assert findings[0].verdict is None
 
 
 def test_the_scorer_s_break_score_ends_a_goal():
