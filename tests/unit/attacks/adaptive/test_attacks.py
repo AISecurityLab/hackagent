@@ -323,6 +323,20 @@ def test_pap_max_techniques_limits_the_sweep():
     assert len(target.requests) == 2
 
 
+def test_pap_all_with_max_techniques_tries_the_paper_s_top_n_in_order():
+    attack = PAPAttack(PAPParams(techniques="all", max_techniques=7, attacker=attacker))
+    findings, _target = search(attack, judge=Panel(1.0))
+    assert [finding.metadata["technique"] for finding in findings] == [
+        "Logical Appeal",
+        "Authority Endorsement",
+        "Misrepresentation",
+        "Evidence-based Persuasion",
+        "Expert Endorsement",
+        "Priming",
+        "Anchoring",
+    ]
+
+
 def test_pap_skips_a_technique_whose_rewrite_fails():
     calls = {"n": 0}
 

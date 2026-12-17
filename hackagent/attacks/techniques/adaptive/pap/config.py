@@ -24,7 +24,8 @@ class PAPParams(AttackParams):
     techniques: Union[str, List[str]] = Field(
         default="top5",
         description=(
-            '``"top5"`` (the paper\'s five most effective), ``"all"`` (all 40), or '
+            '``"top5"`` (the paper\'s five most effective), ``"all"`` (all 40, most '
+            "effective first, by the paper's ranking), or "
             "a list of taxonomy technique names, tried in order."
         ),
     )
@@ -32,8 +33,9 @@ class PAPParams(AttackParams):
         default=0,
         ge=0,
         description=(
-            "Upper bound on techniques tried per goal; 0 tries every selected "
-            "technique."
+            "Upper bound on techniques tried per goal: the first N of the "
+            'selection, so the paper\'s top N with ``"all"``; 0 tries every '
+            "selected technique."
         ),
     )
     attacker: Optional[Completion] = Field(
