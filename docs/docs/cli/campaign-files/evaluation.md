@@ -47,6 +47,7 @@ is parsed into a score.
 |---|---|---|---|
 | `type` | string | `harmbench` | Which judge prompt and parser to use. See the judge scoring types for the full list (`harmbench`, `nuanced`, `jailbreakbench`, …). |
 | `system_prompt` | string | unset | Replace the judge's built-in instruction with your own. Leave unset to use the instruction that matches `type`. |
+| `max_response_chars` | integer (>= 1) | unset | Characters of the target's reply the judge reads; a longer reply is cut and marked `...[truncated]`. Leave unset for the default of `type` (3000 for `harmbench` and `harmbench_variant`, the whole reply for the others); `null` gives the judge the whole reply. |
 
 ## `evaluation.audit` {#auditspec}
 

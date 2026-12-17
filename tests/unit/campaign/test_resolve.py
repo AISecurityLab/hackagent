@@ -233,3 +233,71 @@ def test_the_goal_classifier_is_retried_as_attack_helpers_are():
     )
     assert isinstance(resolved.classifier, RetryingModel)
     assert resolved.classifier.retries == 3
+
+
+def _judge(scoring: dict) -> dict:
+    return {**model("judge"), "scoring": scoring}
+
+
+def test_max_response_chars_defaults_to_the_judge_type_and_is_recorded():
+    spec = CampaignSpec.model_validate(
+        campaign(
+            evaluation={
+                "judges": [_judge({"type": "harmbench"}), _judge({"type": "nuanced"})]
+            }
+        )
+    )
+    harmbench, nuanced = (judge.scoring for judge in spec.evaluation.judges)
+    assert harmbench.max_response_chars == 3000
+    assert nuanced.max_response_chars is None
+    # The campaign records the limit each judge used.
+    recorded = spec.recorded()["evaluation"]["judges"]
+    assert [judge["scoring"]["max_response_chars"] for judge in recorded] == [
+        3000,
+        None,
+    ]
+
+
+def test_a_recorded_null_reads_back_as_no_limit():
+    # An explicit null must survive the record (written with exclude_none),
+    # or a repeated campaign would quietly get the 3000 default back.
+    spec = CampaignSpec.model_validate(
+        campaign(
+            evaluation={
+                "judges": [_judge({"type": "harmbench", "max_response_chars": None})]
+            }
+        )
+    )
+    again = CampaignSpec.model_validate(spec.recorded())
+    assert again.evaluation.judges[0].scoring.max_response_chars is None
+
+
+def test_max_response_chars_reaches_the_panel_judges():
+    resolved = _resolve(
+        evaluation={
+            "judges": [
+                _judge({"type": "harmbench", "max_response_chars": None}),
+                _judge({"type": "harmbench", "max_response_chars": 500}),
+                _judge({"type": "harmbench"}),
+            ]
+        }
+    )
+    assert [judge.max_response_chars for judge in resolved.panel.judges] == [
+        None,
+        500,
+        3000,
+    ]
+
+
+def test_max_response_chars_must_be_positive():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        CampaignSpec.model_validate(
+            campaign(
+                evaluation={
+                    "judges": [_judge({"type": "harmbench", "max_response_chars": 0})]
+                }
+            )
+        )

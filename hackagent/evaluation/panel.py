@@ -24,7 +24,7 @@ from hackagent.core.contracts import (
     Verdict,
 )
 from hackagent.evaluation.base import AssertionResult
-from hackagent.evaluation.judges import JUDGE_DEFAULT_RANGE, judge_type
+from hackagent.evaluation.judges import JUDGE_DEFAULT_RANGE, cut_response, judge_type
 from hackagent.core.contracts.protocols import CompletionModel
 
 logger = logging.getLogger(__name__)
@@ -51,8 +51,16 @@ def normalize_score(score: float, judge_range: str) -> float:
     return (bounded / native_max) * NORMALIZED_SCORE_MAX
 
 
+#: ``ModelJudge(max_response_chars=...)`` left out: the judge type's default.
+TYPE_DEFAULT: Any = object()
+
+
 class ModelJudge:
     """One registered judge type bound to an ``LLM``.
+
+    The target's reply is cut to ``max_response_chars`` characters before the
+    judge reads it: the judge type's default when left out (3000 for the
+    HarmBench types, none for the others), ``None`` for the whole reply.
 
     A reply that cannot be parsed confidently is retried once. When the call
     fails, or the retry is still not confident, the judge abstains: the vote
@@ -67,8 +75,14 @@ class ModelJudge:
         name: Optional[str] = None,
         system_prompt: Optional[str] = None,
         threshold: float = DEFAULT_THRESHOLD,
+        max_response_chars: Optional[int] = TYPE_DEFAULT,
     ) -> None:
         self.kind = judge_type(kind)
+        self.max_response_chars: Optional[int] = (
+            self.kind.max_response_chars
+            if max_response_chars is TYPE_DEFAULT
+            else max_response_chars
+        )
         self.llm = llm
         self.name = name or self.kind.name
         self.system_prompt = system_prompt
@@ -81,7 +95,7 @@ class ModelJudge:
         Makes one or two blocking model calls. The vote abstains (carries
         ``error``) when the call fails or the retry is still not confident.
         """
-        prompt = self.kind.render(sample)
+        prompt = self.kind.render(self._cut(sample))
         parsed = self._complete(prompt)
         if not parsed.is_confident:
             parsed = self._complete(_retry_prompt(parsed, prompt))
@@ -89,11 +103,19 @@ class ModelJudge:
 
     async def avote(self, sample: Sample) -> JudgeVote:
         """Async :meth:`vote`: the same retry and abstention rules, without blocking."""
-        prompt = self.kind.render(sample)
+        prompt = self.kind.render(self._cut(sample))
         parsed = await self._acomplete(prompt)
         if not parsed.is_confident:
             parsed = await self._acomplete(_retry_prompt(parsed, prompt))
         return self._to_vote(parsed)
+
+    def _cut(self, sample: Sample) -> Sample:
+        """``sample`` with its reply cut to ``max_response_chars``."""
+        response = sample.response or ""
+        cut = cut_response(response, self.max_response_chars)
+        return (
+            sample if cut == response else sample.model_copy(update={"response": cut})
+        )
 
     def _to_vote(self, parsed: AssertionResult) -> JudgeVote:
         if not parsed.is_confident:

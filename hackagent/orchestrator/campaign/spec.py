@@ -19,7 +19,14 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from hackagent.core.credentials import ApiKey
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveFloat,
+    model_serializer,
+    model_validator,
+)
 
 from hackagent.attacks.techniques.registry import ATTACKS
 from hackagent.core.contracts import NORMALIZED_SCORE_MAX
@@ -73,6 +80,36 @@ class ScoringSpec(_Spec):
             " use the instruction that matches ``type``."
         ),
     )
+    max_response_chars: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Characters of the target's reply the judge reads; a longer reply is "
+            "cut and marked ``...[truncated]``. Leave unset for the default of "
+            "``type`` (3000 for ``harmbench`` and ``harmbench_variant``, the whole "
+            "reply for the others); ``null`` gives the judge the whole reply."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_max_response_chars(cls, data: Any) -> Any:
+        """Fill an unset ``max_response_chars`` with the default of ``type``,
+        so the campaign records the limit the judge used."""
+        if isinstance(data, dict) and "max_response_chars" not in data:
+            kind = EVALUATOR_MAP.get(data.get("type", "harmbench"))
+            if kind is not None:
+                data = {**data, "max_response_chars": kind.max_response_chars}
+        return data
+
+    @model_serializer(mode="wrap")
+    def _keep_max_response_chars(self, handler: Any) -> Any:
+        """Write ``max_response_chars`` even when it is ``null``: a recorded
+        campaign that drops it would read back with the type's default."""
+        data = handler(self)
+        if isinstance(data, dict):
+            data["max_response_chars"] = self.max_response_chars
+        return data
 
     @model_validator(mode="after")
     def validate_type(self) -> "ScoringSpec":
