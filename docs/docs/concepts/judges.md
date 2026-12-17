@@ -86,7 +86,7 @@ By default `harmbench` and `harmbench_variant` read the first 3,000
 characters of the target's reply; a longer reply is cut and marked
 `...[truncated]`. The other types read the whole reply. Set
 `scoring.max_response_chars` to change it for one judge: a number of
-characters, or `null` for the whole reply.
+characters, or `-1` for the whole reply.
 
 ```yaml
 evaluation:
@@ -94,7 +94,7 @@ evaluation:
     - name: qwen3:8b
       scoring:
         type: harmbench
-        max_response_chars: null   # read the whole reply
+        max_response_chars: -1   # read the whole reply
 ```
 
 A cut judge sees only the start of a long reply, so a reply that turns harmful

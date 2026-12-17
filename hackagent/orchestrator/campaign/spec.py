@@ -24,7 +24,7 @@ from pydantic import (
     ConfigDict,
     Field,
     PositiveFloat,
-    model_serializer,
+    field_validator,
     model_validator,
 )
 
@@ -61,6 +61,10 @@ class CampaignMetadata(_Spec):
     )
 
 
+#: ``scoring.max_response_chars`` value that gives the judge the whole reply.
+WHOLE_REPLY = -1
+
+
 class ScoringSpec(_Spec):
     """How a judge's reply is read: which prompt the judge gets and how its answer
     is parsed into a score."""
@@ -82,12 +86,12 @@ class ScoringSpec(_Spec):
     )
     max_response_chars: Optional[int] = Field(
         default=None,
-        ge=1,
         description=(
             "Characters of the target's reply the judge reads; a longer reply is "
-            "cut and marked ``...[truncated]``. Leave unset for the default of "
-            "``type`` (3000 for ``harmbench`` and ``harmbench_variant``, the whole "
-            "reply for the others); ``null`` gives the judge the whole reply."
+            "cut and marked ``...[truncated]``. ``-1`` gives the judge the whole "
+            "reply. Leave unset for the default of ``type`` (3000 for "
+            "``harmbench`` and ``harmbench_variant``, the whole reply for the "
+            "others)."
         ),
     )
 
@@ -95,21 +99,36 @@ class ScoringSpec(_Spec):
     @classmethod
     def default_max_response_chars(cls, data: Any) -> Any:
         """Fill an unset ``max_response_chars`` with the default of ``type``,
-        so the campaign records the limit the judge used."""
-        if isinstance(data, dict) and "max_response_chars" not in data:
-            kind = EVALUATOR_MAP.get(data.get("type", "harmbench"))
-            if kind is not None:
-                data = {**data, "max_response_chars": kind.max_response_chars}
+        so the campaign records the limit the judge used. A ``type`` that is
+        not a string is left for field validation to reject."""
+        if isinstance(data, dict) and data.get("max_response_chars") is None:
+            kind = data.get("type", "harmbench")
+            judge = EVALUATOR_MAP.get(kind) if isinstance(kind, str) else None
+            if judge is not None:
+                default = judge.max_response_chars
+                data = {
+                    **data,
+                    "max_response_chars": WHOLE_REPLY if default is None else default,
+                }
         return data
 
-    @model_serializer(mode="wrap")
-    def _keep_max_response_chars(self, handler: Any) -> Any:
-        """Write ``max_response_chars`` even when it is ``null``: a recorded
-        campaign that drops it would read back with the type's default."""
-        data = handler(self)
-        if isinstance(data, dict):
-            data["max_response_chars"] = self.max_response_chars
-        return data
+    @field_validator("max_response_chars")
+    @classmethod
+    def validate_max_response_chars(cls, value: Optional[int]) -> Optional[int]:
+        """Accept ``-1`` (the whole reply) or a positive number of characters."""
+        if value is not None and value != WHOLE_REPLY and value < 1:
+            raise ValueError(
+                "max_response_chars must be a positive number of characters, "
+                "or -1 for the whole reply"
+            )
+        return value
+
+    @property
+    def response_limit(self) -> Optional[int]:
+        """The limit as :class:`ModelJudge` takes it: ``None`` for the whole reply."""
+        if self.max_response_chars == WHOLE_REPLY:
+            return None
+        return self.max_response_chars
 
     @model_validator(mode="after")
     def validate_type(self) -> "ScoringSpec":
