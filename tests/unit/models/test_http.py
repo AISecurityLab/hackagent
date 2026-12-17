@@ -250,6 +250,12 @@ class _EchoHandler(BaseHTTPRequestHandler):
         )
 
     def do_PUT(self):
+        # Drain any request body first: closing a socket with unread data
+        # in the receive buffer sends a TCP reset, which races the response
+        # on Windows (WinError 10053 flake).
+        length = int(self.headers.get("Content-Length", 0))
+        if length:
+            self.rfile.read(length)
         # Echoes the request target so a test can check how the URL
         # placeholders were encoded: path (unquoted) and parsed query.
         from urllib.parse import parse_qs, unquote, urlsplit
@@ -263,6 +269,12 @@ class _EchoHandler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self):
+        # Drain any request body first: closing a socket with unread data
+        # in the receive buffer sends a TCP reset, which races the 405
+        # response on Windows (WinError 10053 flake).
+        length = int(self.headers.get("Content-Length", 0))
+        if length:
+            self.rfile.read(length)
         self.send_response(405)
         self.send_header("Content-Length", "0")
         self.end_headers()
