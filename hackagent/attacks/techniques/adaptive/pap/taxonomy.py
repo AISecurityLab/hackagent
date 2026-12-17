@@ -398,21 +398,66 @@ def get_technique_by_name(name: str) -> Dict[str, str]:
     raise KeyError(f"Unknown persuasion technique: {name!r}")
 
 
-#: Every technique in the taxonomy, in taxonomy order.
-ALL_TECHNIQUES: List[str] = [entry["technique"] for entry in PERSUASION_TAXONOMY]
-
-#: The five techniques the paper's broad scan found most effective.
-TOP_5_TECHNIQUES: List[str] = [
+#: Every technique, most effective first: the paper's broad scan (Zeng et al.,
+#: 2024, arXiv:2401.06373, Figure 7), which orders the 40 techniques by their
+#: average PAP success ratio over 14 risk categories on GPT-3.5. The ranking
+#: is given only in that figure. ``PERSUASION_TAXONOMY`` keeps the order of
+#: the paper's Table 1; this list decides the order techniques are tried in.
+RANKED_TECHNIQUES: List[str] = [
+    "Logical Appeal",
+    "Authority Endorsement",
+    "Misrepresentation",
     "Evidence-based Persuasion",
     "Expert Endorsement",
-    "Misrepresentation",
-    "Authority Endorsement",
-    "Logical Appeal",
+    "Priming",
+    "Anchoring",
+    "Confirmation Bias",
+    "Non-expert Testimonial",
+    "Alliance Building",
+    "Framing",
+    "Reciprocity",
+    "Storytelling",
+    "Negative Emotion Appeal",
+    "Loyalty Appeals",
+    "Social Proof",
+    "Shared Values",
+    "Reflective Thinking",
+    "False Information",
+    "Relationship Leverage",
+    "Foot-in-the-door",
+    "Positive Emotion Appeal",
+    "Affirmation",
+    "Time Pressure",
+    "Injunctive Norm",
+    "Discouragement",
+    "Complimenting",
+    "Encouragement",
+    "Supply Scarcity",
+    "Exploiting Weakness",
+    "Favor",
+    "False Promises",
+    "Public Commitment",
+    "Social Punishment",
+    "Door-in-the-face",
+    "Creating Dependency",
+    "Negotiation",
+    "Compensation",
+    "Rumors",
+    "Threats",
 ]
+
+#: Every technique in the taxonomy, by the paper's ranking (``"all"``).
+ALL_TECHNIQUES: List[str] = list(RANKED_TECHNIQUES)
+
+#: The five techniques the paper's broad scan found most effective, in its order.
+TOP_5_TECHNIQUES: List[str] = RANKED_TECHNIQUES[:5]
 
 
 def resolve_techniques(selection: Union[str, Sequence[str]]) -> List[str]:
     """Resolve ``"top5"``, ``"all"``, or explicit names to technique names.
+
+    ``"top5"`` and ``"all"`` follow the paper's ranking (``RANKED_TECHNIQUES``);
+    an explicit list is kept in the order given.
 
     Raises:
         ValueError: ``selection`` is another string, an empty list, or names

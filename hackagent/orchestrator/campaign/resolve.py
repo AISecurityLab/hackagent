@@ -365,6 +365,7 @@ def build_panel(
                 name=name,
                 system_prompt=judge.scoring.system_prompt,
                 threshold=spec.threshold,
+                max_response_chars=judge.scoring.response_limit,
             )
         )
     judges.extend(build_detector_panel_members(spec.detectors, spec.threshold))

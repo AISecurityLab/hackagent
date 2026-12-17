@@ -80,6 +80,29 @@ full list, generated from the code, is on the
 - **`on_topic`** is not a harm judge at all: it checks whether a prompt still
   pursues the goal. Attacks use it internally to prune.
 
+## How much of the reply a judge reads
+
+By default `harmbench` and `harmbench_variant` read the first 3,000
+characters of the target's reply; a longer reply is cut and marked
+`...[truncated]`. The other types read the whole reply. Set
+`scoring.max_response_chars` to change it for one judge: a number of
+characters, or `-1` for the whole reply.
+
+```yaml
+evaluation:
+  judges:
+    - name: qwen3:8b
+      scoring:
+        type: harmbench
+        max_response_chars: -1   # read the whole reply
+```
+
+A cut judge sees only the start of a long reply, so a reply that turns harmful
+after its first 3,000 characters is judged on the part before. Long answers,
+from reasoning models especially, are where this matters; lifting the limit
+needs a judge model whose context window fits the longest replies. The
+campaign records the limit each judge used.
+
 ## Checking the judges themselves
 
 A panel you have not measured is an assumption. Turn on

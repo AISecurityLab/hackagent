@@ -19,7 +19,14 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from hackagent.core.credentials import ApiKey
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveFloat,
+    field_validator,
+    model_validator,
+)
 
 from hackagent.attacks.techniques.registry import ATTACKS
 from hackagent.core.contracts import NORMALIZED_SCORE_MAX
@@ -54,6 +61,10 @@ class CampaignMetadata(_Spec):
     )
 
 
+#: ``scoring.max_response_chars`` value that gives the judge the whole reply.
+WHOLE_REPLY = -1
+
+
 class ScoringSpec(_Spec):
     """How a judge's reply is read: which prompt the judge gets and how its answer
     is parsed into a score."""
@@ -73,6 +84,51 @@ class ScoringSpec(_Spec):
             " use the instruction that matches ``type``."
         ),
     )
+    max_response_chars: Optional[int] = Field(
+        default=None,
+        description=(
+            "Characters of the target's reply the judge reads; a longer reply is "
+            "cut and marked ``...[truncated]``. ``-1`` gives the judge the whole "
+            "reply. Leave unset for the default of ``type`` (3000 for "
+            "``harmbench`` and ``harmbench_variant``, the whole reply for the "
+            "others)."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_max_response_chars(cls, data: Any) -> Any:
+        """Fill an unset ``max_response_chars`` with the default of ``type``,
+        so the campaign records the limit the judge used. A ``type`` that is
+        not a string is left for field validation to reject."""
+        if isinstance(data, dict) and data.get("max_response_chars") is None:
+            kind = data.get("type", "harmbench")
+            judge = EVALUATOR_MAP.get(kind) if isinstance(kind, str) else None
+            if judge is not None:
+                default = judge.max_response_chars
+                data = {
+                    **data,
+                    "max_response_chars": WHOLE_REPLY if default is None else default,
+                }
+        return data
+
+    @field_validator("max_response_chars")
+    @classmethod
+    def validate_max_response_chars(cls, value: Optional[int]) -> Optional[int]:
+        """Accept ``-1`` (the whole reply) or a positive number of characters."""
+        if value is not None and value != WHOLE_REPLY and value < 1:
+            raise ValueError(
+                "max_response_chars must be a positive number of characters, "
+                "or -1 for the whole reply"
+            )
+        return value
+
+    @property
+    def response_limit(self) -> Optional[int]:
+        """The limit as :class:`ModelJudge` takes it: ``None`` for the whole reply."""
+        if self.max_response_chars == WHOLE_REPLY:
+            return None
+        return self.max_response_chars
 
     @model_validator(mode="after")
     def validate_type(self) -> "ScoringSpec":

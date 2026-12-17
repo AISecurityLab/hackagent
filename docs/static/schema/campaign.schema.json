@@ -1275,6 +1275,19 @@
           "default": null,
           "description": "Replace the judge's built-in instruction with your own. Leave unset to use the instruction that matches ``type``.",
           "title": "System Prompt"
+        },
+        "max_response_chars": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Characters of the target's reply the judge reads; a longer reply is cut and marked ``...[truncated]``. ``-1`` gives the judge the whole reply. Leave unset for the default of ``type`` (3000 for ``harmbench`` and ``harmbench_variant``, the whole reply for the others).",
+          "title": "Max Response Chars"
         }
       },
       "title": "ScoringSpec",

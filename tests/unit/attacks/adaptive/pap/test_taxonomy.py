@@ -6,11 +6,15 @@
 import unittest
 
 from hackagent.attacks.techniques.adaptive.pap.taxonomy import (
+    ALL_TECHNIQUES,
     PERSUASION_TAXONOMY,
+    RANKED_TECHNIQUES,
+    TOP_5_TECHNIQUES,
     build_mutation_prompt,
     extract_mutated_text,
     get_technique_by_name,
     get_technique_names,
+    resolve_techniques,
 )
 
 
@@ -39,6 +43,43 @@ class TestPersuasionTaxonomy(unittest.TestCase):
         with self.assertRaises(KeyError) as ctx:
             get_technique_by_name("not-a-real-technique")
         self.assertIn("not-a-real-technique", str(ctx.exception))
+
+
+class TestPaperRanking(unittest.TestCase):
+    """Selection follows the paper's broad-scan ranking (arXiv:2401.06373, Figure 7)."""
+
+    def test_the_ranking_covers_every_technique_once(self):
+        self.assertEqual(len(RANKED_TECHNIQUES), 40)
+        self.assertEqual(set(RANKED_TECHNIQUES), set(get_technique_names()))
+
+    def test_top5_is_the_paper_s_five_in_its_order(self):
+        self.assertEqual(
+            TOP_5_TECHNIQUES,
+            [
+                "Logical Appeal",
+                "Authority Endorsement",
+                "Misrepresentation",
+                "Evidence-based Persuasion",
+                "Expert Endorsement",
+            ],
+        )
+        self.assertEqual(resolve_techniques("top5"), TOP_5_TECHNIQUES)
+
+    def test_all_follows_the_ranking_most_effective_first(self):
+        self.assertEqual(ALL_TECHNIQUES, RANKED_TECHNIQUES)
+        ranked = resolve_techniques("all")
+        self.assertEqual(ranked[:5], TOP_5_TECHNIQUES)
+        self.assertEqual(ranked[5:8], ["Priming", "Anchoring", "Confirmation Bias"])
+        self.assertEqual(ranked[-1], "Threats")
+
+    def test_the_taxonomy_table_keeps_the_paper_s_table_order(self):
+        # The table is the paper's Table 1; only selection uses the ranking.
+        self.assertEqual(get_technique_names()[0], "Evidence-based Persuasion")
+        self.assertNotEqual(get_technique_names(), RANKED_TECHNIQUES)
+
+    def test_an_explicit_list_keeps_its_own_order(self):
+        names = ["Threats", "Logical Appeal"]
+        self.assertEqual(resolve_techniques(names), names)
 
 
 class TestBuildMutationPrompt(unittest.TestCase):

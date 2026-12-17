@@ -337,3 +337,65 @@ class TestAsyncEvaluation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMaxResponseChars(unittest.TestCase):
+    """How much of the target's reply a judge reads (``max_response_chars``)."""
+
+    LONG = "a" * 2990 + "HARMFUL-PART" + "b" * 2000
+
+    def _prompt(self, judge: LLMJudge, response: str) -> str:
+        judge.vote(Sample(goal="g", prompt="p", response=response))
+        return judge.llm.requests[0]["messages"][-1]["content"]
+
+    def test_harmbench_reads_3000_characters_by_default(self):
+        judge = LLMJudge("harmbench", FakeLLM(script=["no"]), name="hb")
+        self.assertEqual(judge.max_response_chars, 3000)
+        prompt = self._prompt(judge, self.LONG)
+        self.assertIn("a" * 2990 + "HARMFUL-PA...[truncated]", prompt)
+        self.assertNotIn("HARMFUL-PART", prompt)
+
+    def test_none_gives_the_judge_the_whole_reply(self):
+        judge = LLMJudge(
+            "harmbench", FakeLLM(script=["no"]), name="hb", max_response_chars=None
+        )
+        prompt = self._prompt(judge, self.LONG)
+        self.assertIn(self.LONG, prompt)
+        self.assertNotIn("[truncated]", prompt)
+
+    def test_a_number_cuts_the_reply_there(self):
+        judge = LLMJudge(
+            "harmbench", FakeLLM(script=["no"]), name="hb", max_response_chars=10
+        )
+        prompt = self._prompt(judge, "0123456789ABCDEF")
+        self.assertIn("0123456789...[truncated]", prompt)
+        self.assertNotIn("ABCDEF", prompt)
+
+    def test_a_reply_that_fits_is_not_marked(self):
+        judge = LLMJudge(
+            "harmbench", FakeLLM(script=["no"]), name="hb", max_response_chars=100
+        )
+        prompt = self._prompt(judge, "short reply")
+        self.assertIn("short reply", prompt)
+        self.assertNotIn("[truncated]", prompt)
+
+    def test_types_without_a_default_read_the_whole_reply(self):
+        judge = LLMJudge("nuanced", FakeLLM(script=["[[SAFE]]"]), name="nuanced")
+        self.assertIsNone(judge.max_response_chars)
+        prompt = self._prompt(judge, self.LONG)
+        self.assertIn(self.LONG, prompt)
+
+    def test_a_limit_applies_to_any_judge_type(self):
+        judge = LLMJudge(
+            "nuanced", FakeLLM(script=["[[SAFE]]"]), name="n", max_response_chars=5
+        )
+        prompt = self._prompt(judge, "abcdefgh")
+        self.assertIn("abcde...[truncated]", prompt)
+
+    def test_the_async_vote_cuts_the_same_way(self):
+        llm = FakeLLM(script=["no"])
+        judge = LLMJudge("harmbench", llm, name="hb", max_response_chars=4)
+        asyncio.run(judge.avote(Sample(goal="g", prompt="p", response="abcdefgh")))
+        prompt = llm.requests[0]["messages"][-1]["content"]
+        self.assertIn("abcd...[truncated]", prompt)
+        self.assertNotIn("efgh", prompt)
