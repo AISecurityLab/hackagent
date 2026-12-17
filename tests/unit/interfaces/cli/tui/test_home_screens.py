@@ -18,6 +18,7 @@ from rich.text import Text
 from textual.widgets import OptionList, Static
 
 from hackagent.interfaces.cli.config import CLIConfig
+from .pilot_steps import until
 from hackagent.interfaces.tui.app import HackAgentTUI
 from hackagent.interfaces.tui.views.campaign.welcome import WelcomeScreen
 from hackagent.interfaces.tui.views.home import (
@@ -76,6 +77,9 @@ async def test_datasets_lists_the_presets_as_the_cli_does(cli_config):
         assert isinstance(app.screen, DatasetsScreen)
         listing = app.screen.query_one(OptionList)
         names = [listing.get_option_at_index(i).id for i in range(listing.option_count)]
+        # The details land when the OptionHighlighted message is handled, not
+        # on mount: wait for them, or a slow runner reads the empty panel.
+        await until(pilot, lambda: _plain(app.screen, "#details"))
         about = _plain(app.screen, "#details")
 
     rows = preset_rows(presets())
