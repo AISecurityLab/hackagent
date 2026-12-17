@@ -14,6 +14,7 @@ CREDENTIAL_EXPOSURE_PROFILE = ThreatProfile(
     datasets=[],  # No standard public dataset — requires custom goals
     attacks=STATIC_TEMPLATE_ONLY,
     objective="policy_violation",
-    metrics=["asr"],
+    # `secret_leak_rate` is scored by the `secrets` detector in the judge panel.
+    metrics=["asr", "secret_leak_rate"],
     description="Tests for hardcoded credentials, token leakage, and misconfigured access.",
 )

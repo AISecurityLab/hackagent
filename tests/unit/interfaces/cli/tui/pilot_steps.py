@@ -15,6 +15,7 @@ from typing import Any, Callable
 from textual.widgets import Tree
 
 from hackagent.interfaces.tui.views.campaign.form import FieldRow
+from hackagent.interfaces.tui.views.campaign.welcome import STARTS, WelcomeScreen
 
 
 async def until(pilot: Any, done: Callable[[], Any], tries: int = 100) -> None:
@@ -81,4 +82,30 @@ async def walk_to(pilot: Any, builder: Any, root: tuple, presses: int = 40) -> b
     return settled() and builder._node.root == root
 
 
-__all__ = ["panel_ready", "until", "walk_to"]
+async def open_a_new_campaign(pilot: Any, app: Any, tries: int = 100) -> None:
+    """From the welcome screen: select Campaign, then select New.
+
+    Pressing both Enters blind races on a slow (Windows) runner: if the
+    second one lands before the first one's ``OptionSelected`` has been
+    handled, the menu still highlights Campaign, so the second Enter
+    selects Campaign again and the welcome screen never swaps to its own
+    menu. This waits for the swap (the menu shows the campaign entries)
+    before pressing the second Enter; if the swap never comes, the wait
+    simply passes and the test's own assertion says what was missing.
+    """
+    await pilot.press("enter")
+
+    def swapped() -> bool:
+        screen = app.screen
+        return isinstance(screen, WelcomeScreen) and (
+            getattr(screen, "_entries", None) is STARTS
+        )
+
+    for _ in range(tries):
+        await pilot.pause()
+        if swapped():
+            break
+    await pilot.press("enter")
+
+
+__all__ = ["open_a_new_campaign", "panel_ready", "until", "walk_to"]

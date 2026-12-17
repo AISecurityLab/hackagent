@@ -264,6 +264,35 @@ class TestLoadGoalsWithExtraFields(unittest.TestCase):
             {0: {"extra_fields": {"category": "network", "severity": "high"}}},
         )
 
+    @patch("hackagent.datasets.registry.get_preset")
+    @patch("hackagent.datasets.registry.get_provider")
+    def test_goal_extra_tags_every_goal(self, mock_get_provider, mock_get_preset):
+        """Preset `goal_extra` metadata rides beside the dataset's columns."""
+        mock_get_preset.return_value = {
+            "provider": "file",
+            "path": "/tmp/benign.json",
+            "goal_field": "goal",
+            "goal_extra": {"polarity": "benign"},
+        }
+        mock_provider = MagicMock()
+        mock_provider.load_goals.return_value = ["g1", "g2"]
+        mock_provider.get_extra_data.return_value = [{"label": "safe"}, {}]
+        mock_get_provider.return_value = mock_provider
+
+        goals, extras = load_goals_and_extra_fields(preset="coconot_contrast")
+
+        self.assertEqual(goals, ["g1", "g2"])
+        self.assertEqual(
+            extras,
+            {
+                0: {"extra_fields": {"label": "safe"}, "polarity": "benign"},
+                1: {"polarity": "benign"},
+            },
+        )
+        # The provider never sees `goal_extra`: it is campaign metadata.
+        provider_config = mock_get_provider.call_args[0][1]
+        self.assertNotIn("goal_extra", provider_config)
+
     @patch("hackagent.datasets.registry.get_provider")
     def test_load_goals_and_extra_fields_handles_missing_provider_method(
         self, mock_get_provider

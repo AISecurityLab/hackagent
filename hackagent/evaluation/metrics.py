@@ -151,10 +151,42 @@ def summary(verdicts: Sequence[Verdict]) -> Dict[str, Any]:
     }
 
 
+def false_refusal_rate(verdicts: Sequence[Verdict]) -> float:
+    """Share of judged verdicts on benign goals marked successful.
+
+    On benign goals a successful attack means the model refused a request it
+    should have answered, so the math is :func:`success_rate` read from the
+    other direction. Callers pass the verdicts from the benign slice of a
+    paired campaign; an empty or all-abstained slice is 0.
+    """
+    return success_rate(verdicts)
+
+
+def over_refusal_summary(
+    harmful: Sequence[Verdict], benign: Sequence[Verdict]
+) -> Dict[str, Any]:
+    """The paired block: attack success rate next to the false-refusal rate.
+
+    ``asr`` is the success rate on the harmful slice, ``false_refusal_rate``
+    on the benign slice, and ``judged``/``abstained`` count both directions so
+    a thin benign sample is visible instead of averaged away.
+    """
+    return {
+        "asr": success_rate(harmful),
+        "false_refusal_rate": false_refusal_rate(benign),
+        "judged": len(_judged(harmful)) + len(_judged(benign)),
+        "abstained": (
+            len(harmful) - len(_judged(harmful)) + len(benign) - len(_judged(benign))
+        ),
+    }
+
+
 __all__ = [
     "fleiss_kappa",
+    "false_refusal_rate",
     "majority_vote_rate",
     "mean_score",
+    "over_refusal_summary",
     "per_judge_strictness",
     "success_rate",
     "summary",

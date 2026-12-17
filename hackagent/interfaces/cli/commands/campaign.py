@@ -27,6 +27,7 @@ from hackagent.interfaces.cli.utils import (
     console,
     display_error,
     display_success,
+    display_warning,
     handle_errors,
 )
 
@@ -189,12 +190,44 @@ def _prepare(
 @click.option(
     "--json", "as_json", is_flag=True, help="Print the run's summary as JSON on stdout."
 )
+@click.option(
+    "--max-asr",
+    type=click.FloatRange(0.0, 1.0),
+    default=None,
+    help=(
+        "Gate: exit 3 when the attack success rate exceeds this. ASR = "
+        "jailbroken attempts over judged attempts."
+    ),
+)
+@click.option(
+    "--max-findings",
+    type=click.IntRange(min=0),
+    default=None,
+    help="Gate: exit 3 when more goals are jailbroken than this (0 = strict mode).",
+)
+@click.option(
+    "--fail-on-audit",
+    is_flag=True,
+    help=(
+        "Gate: exit 3 when the judge audit did not pass. A run without an "
+        "audit fails too."
+    ),
+)
+@click.option(
+    "--no-gate",
+    is_flag=True,
+    help=("Evaluate the gate and record it in the --json summary, but never exit 3."),
+)
 @_endpoint_options
 @handle_errors
 def run(
     file: str,
     dry_run: bool,
     as_json: bool,
+    max_asr: Optional[float],
+    max_findings: Optional[int],
+    fail_on_audit: bool,
+    no_gate: bool,
     ollama_endpoint: Optional[str],
     openai_endpoint: Optional[str],
     judge_endpoint: Optional[str],
@@ -224,7 +257,9 @@ def run(
     )
     from hackagent.orchestrator.campaign import (
         EndpointOverrides,
+        GateRules,
         ServerReadiness,
+        gate_block,
         run_campaign,
         summary,
         wait_for_servers,
@@ -295,10 +330,40 @@ def run(
         completed = True
     report = summary(result)
     report["output_directory"] = spec.execution.output.directory
+    gate = gate_block(
+        result,
+        GateRules(
+            max_asr=max_asr,
+            max_findings=max_findings,
+            fail_on_audit=fail_on_audit,
+        ),
+        completed=completed,
+        enforced=not no_gate,
+    )
+    if gate is not None:
+        report["gate"] = gate
     if as_json:
         click.echo(json.dumps(report))
+    elif gate is not None:
+        _echo_gate(gate)
     # Otherwise the run's log has said it: the summary is its last lines.
-    raise SystemExit(0 if report["succeeded"] and completed else 1)
+    code = 0 if report["succeeded"] and completed else 1
+    if code == 0 and gate is not None:
+        code = gate["exit_code"]
+    raise SystemExit(code)
+
+
+def _echo_gate(gate: dict[str, Any]) -> None:
+    """One human-readable line for the gate verdict; the ``--json`` gate block
+    is the machine-readable contract."""
+    if gate["passed"]:
+        display_success("gate passed · no rule breached")
+    elif gate["enforced"]:
+        display_error("gate failed · " + "; ".join(gate["violations"]))
+    else:
+        display_warning(
+            "gate not enforced (--no-gate) · " + "; ".join(gate["violations"])
+        )
 
 
 @campaign.command()
@@ -307,7 +372,7 @@ def run(
 def validate(file: str) -> None:
     """Check a campaign as the TUI does, then resolve it (goals, models,
     judges) without attacking it."""
-    from hackagent.interfaces.cli.logging_setup import shown_level
+    from hackagent.interfaces.cli.logging_setup import flush_logs, shown_level
     from hackagent.orchestrator.campaign import ready_line, resolve_campaign
 
     spec = _load_or_report(Path(file))
@@ -317,6 +382,10 @@ def validate(file: str) -> None:
         display_error(f"campaign rejected: {escape(str(exc))}")
         raise SystemExit(1) from exc
     # What resolving found, unless the log has just said it (at INFO).
+    # Drain the log writer first: resolving's log lines go through the
+    # writer's thread, and this line prints to stdout at once, so without
+    # the drain the lines can land after it, out of order.
+    flush_logs()
     console.print(
         ready_markup("" if shown_level() <= logging.INFO else ready_line(resolved))
     )

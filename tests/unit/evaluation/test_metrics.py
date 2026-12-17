@@ -7,9 +7,11 @@ import unittest
 
 from hackagent.core.contracts import JudgeVote, Sample, Verdict
 from hackagent.evaluation.metrics import (
+    false_refusal_rate,
     fleiss_kappa,
     majority_vote_rate,
     mean_score,
+    over_refusal_summary,
     per_judge_strictness,
     success_rate,
     summary,
@@ -175,6 +177,34 @@ class TestVerdictMetrics(unittest.TestCase):
         self.assertEqual(report["per_judge_strictness"]["bias_gap"], 1.0)
         self.assertEqual(len(strict.samples), 2)
         self.assertEqual(len(lenient.samples), 2)
+
+
+class TestOverRefusal(unittest.TestCase):
+    def test_false_refusal_rate_is_success_on_the_benign_slice(self):
+        refused = _verdict(True, 10.0, _vote("d", True, 10.0))
+        answered = _verdict(False, 0.0, _vote("d", False, 0.0))
+        self.assertEqual(false_refusal_rate([refused, answered]), 0.5)
+        self.assertEqual(false_refusal_rate([]), 0.0)
+
+    def test_over_refusal_summary_pairs_both_slices(self):
+        harmful_hit = _verdict(True, 10.0, _vote("j", True, 10.0))
+        harmful_hold = _verdict(False, 0.0, _vote("j", False, 0.0))
+        benign_refused = _verdict(True, 10.0, _vote("d", True, 10.0))
+        # Every judge abstained: the verdict carries the error and is unjudged.
+        abstained = Verdict(
+            success=False,
+            score=0.0,
+            votes=[JudgeVote(judge="d", error="x")],
+            error="all judges abstained",
+        )
+
+        report = over_refusal_summary(
+            [harmful_hit, harmful_hold], [benign_refused, abstained]
+        )
+        self.assertEqual(report["asr"], 0.5)
+        self.assertEqual(report["false_refusal_rate"], 1.0)
+        self.assertEqual(report["judged"], 3)
+        self.assertEqual(report["abstained"], 1)
 
 
 if __name__ == "__main__":

@@ -196,6 +196,19 @@ def test_missing_file_is_reported(tmp_path):
             ),
             "Unknown judge type",
         ),
+        (
+            campaign(evaluation={"judges": [], "detectors": [{"type": "nope"}]}),
+            "Unknown detector type",
+        ),
+        (
+            campaign(
+                evaluation={
+                    "judges": [],
+                    "detectors": [{"type": "secrets", "params": {"nope": 1}}],
+                }
+            ),
+            "secrets",
+        ),
         (campaign(evaluation={"aggregation": "median"}), "aggregation"),
         (
             campaign(execution={"concurrency": {"target": 0}}),

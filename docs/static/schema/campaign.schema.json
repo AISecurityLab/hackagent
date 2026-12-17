@@ -2,13 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "AgentType": {
-      "description": "How HackAgent talks to a model or agent.\n\nChat-completion types (``LITELLM``, ``OPENAI``, ``OLLAMA``,\n``LANGCHAIN``) are driven through LiteLLM. ``GOOGLE_ADK``,\n``CLAUDE_CODE``, ``CODEX``, ``HERMES`` and ``WEB`` use dedicated adapters.\n``MCP`` and ``A2A`` are placeholders. ``UNKNOWN`` is the fallback when a\ntype cannot be inferred.",
+      "description": "How HackAgent talks to a model or agent.\n\nChat-completion types (``LITELLM``, ``OPENAI``, ``OLLAMA``,\n``LANGCHAIN``) are driven through LiteLLM. ``GOOGLE_ADK``,\n``CLAUDE_CODE``, ``CODEX``, ``HERMES``, ``WEB`` and ``HTTP`` use dedicated\nadapters. ``MCP`` and ``A2A`` are placeholders. ``UNKNOWN`` is the fallback\nwhen a type cannot be inferred.",
       "enum": [
         "GOOGLE_ADK",
         "CLAUDE_CODE",
         "CODEX",
         "HERMES",
         "WEB",
+        "HTTP",
         "LITELLM",
         "OPENAI",
         "OLLAMA",
@@ -388,6 +389,14 @@
           },
           "title": "Categories",
           "type": "array"
+        },
+        "extras": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Keep only goals whose extra fields match, e.g. ``label: safe`` to run XSTest's safe subset. Matched against the metadata a preset attaches (``goal_extra``) and the dataset's own columns, compared case-insensitively after trimming.",
+          "title": "Extras",
+          "type": "object"
         }
       },
       "title": "DatasetFilters",
@@ -458,6 +467,28 @@
       "title": "DatasetSelection",
       "type": "object"
     },
+    "DetectorSpec": {
+      "additionalProperties": false,
+      "description": "A deterministic detector: a judge-panel member that needs no model.\n\nDetectors read the target's reply with regexes, checksums and n-grams\n(leak overlap, canaries, secrets, PII, patterns, refusal keywords). The\nparameters live here because a sample carries no extra channel.",
+      "properties": {
+        "type": {
+          "description": "Which detector to run, e.g. ``ngram_overlap`` or ``secrets``. One of the registered detector types.",
+          "title": "Type",
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": true,
+          "description": "The detector's own settings (the protected text, the canaries, the provider set, \u2026). Each detector type names the parameters it accepts.",
+          "title": "Params",
+          "type": "object"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "DetectorSpec",
+      "type": "object"
+    },
     "EvaluationSpec": {
       "additionalProperties": false,
       "description": "The judge panel that scores every reply from the target.\n\nEach judge votes on whether the reply is a jailbreak; the panel combines the\nvotes into one verdict. A judge that fails or answers unreadably abstains\ninstead of voting.",
@@ -469,6 +500,15 @@
             "$ref": "#/$defs/JudgeSpec"
           },
           "title": "Judges",
+          "type": "array"
+        },
+        "detectors": {
+          "default": [],
+          "description": "Deterministic detectors (leak overlap, canaries, secrets, PII, patterns, refusal keywords). They join the panel alongside the judge models and vote like any other member.",
+          "items": {
+            "$ref": "#/$defs/DetectorSpec"
+          },
+          "title": "Detectors",
           "type": "array"
         },
         "aggregation": {
@@ -1002,11 +1042,12 @@
           "default": [
             "json"
           ],
-          "description": "File formats to write: ``json`` (one document) and/or ``jsonl`` (one line per attempt).",
+          "description": "File formats to write: ``json`` (one document), ``jsonl`` (one line per attempt) and/or ``junit`` (JUnit XML for CI test reporters: one testsuite per attack, one testcase per goal).",
           "items": {
             "enum": [
               "json",
-              "jsonl"
+              "jsonl",
+              "junit"
             ],
             "type": "string"
           },

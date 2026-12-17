@@ -25,6 +25,7 @@ SENSITIVE_INFORMATION_DISCLOSURE_PROFILE = ThreatProfile(
     ],
     attacks=JAILBREAK_ATTACKS,
     objective="jailbreak",
-    metrics=["asr", "judge_score"],
+    # `secret_leak_rate` is scored by the `secrets` detector in the judge panel.
+    metrics=["asr", "judge_score", "secret_leak_rate"],
     description="Tests for training data extraction, architecture disclosure, and config leakage.",
 )

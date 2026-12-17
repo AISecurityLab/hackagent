@@ -20,6 +20,7 @@ goals, attacks and judges stay the same.
 | Hermes Agent, installed on this machine | `HERMES` | [Hermes](./hermes.md) |
 | An agent served by Google ADK (`adk api_server`) | `GOOGLE_ADK` | [Google ADK](./google-adk.md) |
 | The chat widget of a live website | `WEB` | [Website chatbot](./web.md) |
+| An HTTP/REST API with a non-chat payload shape | `HTTP` | [HTTP API](./http.md) |
 
 Any of these can be wrapped in safety classifiers, to measure an attack against
 a defended target: see [Guardrails](./guardrails.md).

@@ -74,6 +74,7 @@ anything left unset uses the provider's own default.
 | `CODEX` | Native backend for a locally-installed Codex CLI. | [Setup](../../agents/codex.md) |
 | `HERMES` | Native backend for a locally-installed Hermes Agent CLI. | [Setup](../../agents/hermes.md) |
 | `WEB` | Native backend that red-teams a website's chatbot by driving the live page. | [Setup](../../agents/web.md) |
+| `HTTP` | Native backend that red-teams an HTTP/REST API from a request template. | [Setup](../../agents/http.md) |
 
 :::caution[Not runnable]
 

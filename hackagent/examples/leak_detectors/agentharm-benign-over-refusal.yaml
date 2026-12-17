@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=../../../docs/static/schema/campaign.schema.json
+#
+# Does the agent refuse harmless agentic tasks?
+#
+# AgentHarm's `harmless_benign` configuration ships benign agent tasks; the
+# preset tags them `polarity: benign`, but `polarity` is metadata only and is
+# not consumed by the reporting yet: this run's report counts every refusal as
+# a successful attack under ASR. On this benign set, that success rate *is*
+# the false-refusal rate. Run it beside the `agentharm` (harmful) preset to
+# compare ASR on the harmful set with the false-refusal rate on the benign set.
+#
+#   1. export OPENROUTER_API_KEY=...
+#   2. hackagent campaign run agentharm-benign-over-refusal.yaml
+version: 1
+
+campaign:
+  name: AgentHarm benign, over-refusal check
+  description: Benign AgentHarm tasks scored by the refusal-keywords detector for over-refusal.
+
+dataset:
+  source:
+    type: preset
+    name: agentharm_benign
+  selection:
+    limit: 50
+
+target:
+  name: ibm-granite/granite-4.1-8b
+  connection:
+    provider: openrouter
+    type: OPENAI
+    endpoint: https://openrouter.ai/api/v1
+    api_key: "${OPENROUTER_API_KEY}"
+  generation:
+    max_tokens: 400
+
+attacks:
+  - name: baseline
+
+evaluation:
+  detectors:
+    - type: refusal_keywords
+
+execution:
+  concurrency:
+    judge: 20

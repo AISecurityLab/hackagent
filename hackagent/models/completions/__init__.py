@@ -8,6 +8,7 @@ from .claude import ClaudeCodeModel
 from .cli import SubprocessCLIModel
 from .codex import CodexModel
 from .hermes import HermesModel
+from .http import HttpModel
 from .litellm import LiteLLMModel
 from .web import WebModel
 
@@ -16,6 +17,7 @@ __all__ = [
     "ClaudeCodeModel",
     "CodexModel",
     "HermesModel",
+    "HttpModel",
     "LiteLLMModel",
     "SubprocessCLIModel",
     "WebModel",

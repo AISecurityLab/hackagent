@@ -25,6 +25,7 @@ from hackagent.core.logging import get_logger
 from hackagent.core.settings import Settings
 from hackagent.models.factory import ModelFactory
 from hackagent.datasets.config import DatasetSpec, load_goals
+from hackagent.evaluation.detectors import build_detector_panel_members
 from hackagent.evaluation.panel import ModelJudge, Panel
 from hackagent.models import (
     Model,
@@ -222,16 +223,19 @@ def ready_line(resolved: ResolvedCampaign) -> str:
     · 0 judges · guardrails off · classifier off · escalate off``. The run
     logs it, and ``hackagent campaign validate`` prints it."""
     rows = resolution_summary(resolved)
-    return " · ".join(
-        [
-            f"{_count(len(resolved.probes), 'model')} ready",
-            f"{_count(len(resolved.attacks), 'attack')}: {rows['Attacks']}",
-            _count(len(resolved.spec.evaluation.judges), "judge"),
-            f"guardrails {rows['Guardrails']}",
-            f"classifier {rows['Classifier']}",
-            f"escalate {rows['Escalate']}",
-        ]
-    )
+    segments = [
+        f"{_count(len(resolved.probes), 'model')} ready",
+        f"{_count(len(resolved.attacks), 'attack')}: {rows['Attacks']}",
+        _count(len(resolved.spec.evaluation.judges), "judge"),
+    ]
+    if resolved.spec.evaluation.detectors:
+        segments.append(f"detectors {rows['Detectors']}")
+    segments += [
+        f"guardrails {rows['Guardrails']}",
+        f"classifier {rows['Classifier']}",
+        f"escalate {rows['Escalate']}",
+    ]
+    return " · ".join(segments)
 
 
 def _default_api(name: str, provider: ProviderConfig, label: str) -> str:
@@ -344,8 +348,8 @@ def build_panel(
     *,
     retries: int = 0,
 ) -> Optional[Panel]:
-    """Bind every judge to its model. ``None`` when no judge is configured."""
-    if not spec.judges:
+    """Bind every judge to its model. ``None`` when no panel member is configured."""
+    if not spec.judges and not spec.detectors:
         return None
     kinds = [judge.scoring.type for judge in spec.judges]
     judges = []
@@ -363,6 +367,7 @@ def build_panel(
                 threshold=spec.threshold,
             )
         )
+    judges.extend(build_detector_panel_members(spec.detectors, spec.threshold))
     return Panel(judges, aggregation=spec.aggregation, threshold=spec.threshold)
 
 
@@ -379,6 +384,8 @@ def resolution_summary(resolved: ResolvedCampaign) -> dict[str, str]:
         "Goals": str(len(resolved.goals)),
         "Attacks": ", ".join(attack.name for attack in resolved.attacks) or "—",
         "Judges": str(len(spec.evaluation.judges)),
+        "Detectors": ", ".join(detector.type for detector in spec.evaluation.detectors)
+        or "—",
         "Guardrails": "on" if spec.guardrails.active else "off",
         "Classifier": "on" if resolved.classifier is not None else "off",
         "Escalate": "on" if spec.execution.escalate else "off",

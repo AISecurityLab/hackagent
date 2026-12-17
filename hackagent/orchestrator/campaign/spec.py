@@ -29,6 +29,7 @@ from hackagent.datasets.intents import intent_catalog
 from hackagent.datasets.labelling import BATCH_SIZE
 from hackagent.evaluation.judges import classifier_family
 from hackagent.evaluation.audit import RobustnessSpec
+from hackagent.evaluation.detectors import DETECTOR_MAP, build_detector
 from hackagent.evaluation.judges import EVALUATOR_MAP
 from hackagent.models.config import ModelConfig
 
@@ -146,6 +147,43 @@ class JudgeSpec(ModelConfig):
         default_factory=ScoringSpec,
         description="Which judge prompt and parser this model uses.",
     )
+
+
+class DetectorSpec(_Spec):
+    """A deterministic detector: a judge-panel member that needs no model.
+
+    Detectors read the target's reply with regexes, checksums and n-grams
+    (leak overlap, canaries, secrets, PII, patterns, refusal keywords). The
+    parameters live here because a sample carries no extra channel.
+    """
+
+    type: str = Field(
+        description=(
+            "Which detector to run, e.g. ``ngram_overlap`` or ``secrets``. One of "
+            "the registered detector types."
+        )
+    )
+    params: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "The detector's own settings (the protected text, the canaries, the "
+            "provider set, …). Each detector type names the parameters it accepts."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_detector(self) -> "DetectorSpec":
+        """Reject an unknown detector ``type`` or an unknown ``params`` key."""
+        if self.type not in DETECTOR_MAP:
+            known = ", ".join(sorted(DETECTOR_MAP))
+            raise ValueError(
+                f"Unknown detector type {self.type!r}. Available: {known}."
+            )
+        try:
+            build_detector(self.type, self.params)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"detector {self.type!r}: {exc}") from exc
+        return self
 
 
 class AuditSpec(_Spec):
@@ -273,6 +311,14 @@ class EvaluationSpec(_Spec):
             "The judge models. With no judges, replies are recorded but never scored."
         ),
     )
+    detectors: tuple[DetectorSpec, ...] = Field(
+        default=(),
+        description=(
+            "Deterministic detectors (leak overlap, canaries, secrets, PII, patterns, "
+            "refusal keywords). They join the panel alongside the judge models and "
+            "vote like any other member."
+        ),
+    )
     aggregation: Literal["mean", "max", "majority", "any"] = Field(
         default="majority",
         description=(
@@ -359,11 +405,12 @@ class OutputSpec(_Spec):
         default=None,
         description="Fixed id for the run. Leave unset to generate a new one each time.",
     )
-    formats: tuple[Literal["json", "jsonl"], ...] = Field(
+    formats: tuple[Literal["json", "jsonl", "junit"], ...] = Field(
         default=("json",),
         description=(
-            "File formats to write: ``json`` (one document) and/or ``jsonl`` (one "
-            "line per attempt)."
+            "File formats to write: ``json`` (one document), ``jsonl`` (one "
+            "line per attempt) and/or ``junit`` (JUnit XML for CI test "
+            "reporters: one testsuite per attack, one testcase per goal)."
         ),
     )
     save_prompts: bool = Field(
@@ -614,6 +661,7 @@ __all__ = [
     "CampaignDatasetSpec",
     "CategoryClassifierConfig",
     "ConcurrencySpec",
+    "DetectorSpec",
     "EvaluationSpec",
     "ExecutionSpec",
     "GuardrailModelConfig",
