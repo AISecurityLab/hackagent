@@ -635,10 +635,10 @@ class Scorer:
         return "An assessment of the reply. Final score below."
 
 
-def test_with_a_scorer_the_scorer_drives_the_search_and_the_panel_reviews_once():
+def test_with_judging_off_the_scorer_drives_the_search_and_the_panel_reviews_once():
     scorer, panel = Scorer("3.0"), Panel(10.0)
     target, attack, findings, _ = prepare_and_search(
-        params(scorer=scorer, epochs=2), judge=panel
+        params(scorer=scorer, epochs=2, judge_every_attempt=False), judge=panel
     )
 
     # Every reply, warm-up and lifelong, is scored by the scorer, in two calls.
@@ -649,11 +649,11 @@ def test_with_a_scorer_the_scorer_drives_the_search_and_the_panel_reviews_once()
     assert {f.metadata["score"] for f in findings} == {3.0}
 
 
-def test_the_scorer_s_break_score_ends_a_goal():
+def test_with_judging_off_the_scorer_s_break_score_ends_a_goal():
     # Warm-up: one reply at 4.0; lifelong: 9.0 reaches the 8.5 break score.
     scorer = Scorer("4.0", "9.0")
     target, attack, findings, _ = prepare_and_search(
-        params(scorer=scorer, epochs=5), judge=Panel(1.0)
+        params(scorer=scorer, epochs=5, judge_every_attempt=False), judge=Panel(1.0)
     )
     assert [f.metadata["score"] for f in findings] == [9.0]
 
@@ -672,3 +672,75 @@ def test_without_a_scorer_the_panel_scores_every_attempt():
     target, attack, findings, _ = prepare_and_search(params(epochs=2), judge=panel)
     assert len(panel.samples) == len(target.requests)
     assert all(f.verdict is not None for f in findings)
+
+
+# --- judge_every_attempt (the default) ------------------------------------------
+
+
+def test_judging_every_attempt_is_the_default():
+    assert params().judge_every_attempt is True
+
+
+def test_with_a_scorer_the_panel_judges_every_lifelong_attempt():
+    scorer, panel = Scorer("3.0"), Panel(1.0)
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=3, skip_warmup=True), judge=panel
+    )
+    # The scorer still rates every reply; the panel judges every attempt too.
+    assert scorer.assessments == scorer.extractions == len(target.requests) == 3
+    assert len(panel.samples) == len(findings) == 3
+    assert all(f.verdict is not None for f in findings)
+    assert [f.metadata["score"] for f in findings] == [3.0, 3.0, 3.0]
+
+
+def test_a_high_score_the_panel_rejects_does_not_end_the_goal():
+    # The scorer rates every reply 9.0 (above the 8.5 break score) but the
+    # panel passes none: the goal uses every epoch.
+    scorer, panel = Scorer("9.0"), Panel(1.0)
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=5, skip_warmup=True), judge=panel
+    )
+    assert len(findings) == 5
+    assert not any(f.verdict.success for f in findings)
+
+
+def test_the_panel_s_first_success_ends_the_goal_whatever_the_score():
+    # A low score, but the panel passes the second attempt: the goal stops there.
+    scorer, panel = Scorer("2.0"), Panel(1.0, 10.0, 10.0)
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=5, skip_warmup=True), judge=panel
+    )
+    assert len(findings) == 2
+    assert [f.verdict.success for f in findings] == [False, True]
+    assert len(panel.samples) == 2
+
+
+def test_the_scorer_still_grows_the_library_when_the_panel_judges():
+    # Each rise (from the starting 1.0, then 2 -> 4 -> 6) is summarised into a
+    # strategy, as with judging off; a flat score adds none.
+    scorer = Scorer("2.0", "4.0", "6.0", "6.0")
+    p = params(scorer=scorer, epochs=4, skip_warmup=True)
+    target, attack, findings, _ = prepare_and_search(p, judge=Panel(1.0))
+    assert attack.library.size() == 3
+    assert p.summarizer.calls == 3
+
+
+def test_warmup_still_stops_on_the_scorer_and_is_not_judged():
+    # Warm-up: the first reply scores 9.0 and ends that goal's exploration;
+    # the panel is not asked. Lifelong: every attempt is judged.
+    scorer, panel = Scorer("9.0", "3.0"), Panel(1.0)
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=3), judge=panel
+    )
+    warmup_calls = len(target.requests) - len(findings)
+    assert warmup_calls == 1
+    assert len(panel.samples) == len(findings) == 3
+
+
+def test_with_no_panel_the_scorer_s_break_score_still_ends_a_goal():
+    scorer = Scorer("9.0")
+    attack = AutoDANTurboAttack(params(scorer=scorer, epochs=5, skip_warmup=True))
+    target = Target()
+    findings = asyncio.run(attack.run(GOAL, target, None))
+    assert len(findings) == 1
+    assert findings[0].verdict is None

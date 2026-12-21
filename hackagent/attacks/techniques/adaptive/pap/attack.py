@@ -29,10 +29,12 @@ https://github.com/CHATS-lab/persuasive_jailbreaker.
 Algorithm (one goal), with the parameters of :class:`~.config.PAPParams`:
 
 1. Resolve ``techniques`` to an ordered list: ``"top5"`` (the five the
-   paper found most effective: evidence-based persuasion, expert
-   endorsement, misrepresentation, authority endorsement, logical appeal),
-   ``"all"`` (the 40 techniques in taxonomy order) or explicit names; keep
-   the first ``max_techniques`` when it is not 0.
+   paper found most effective, in its order: logical appeal, authority
+   endorsement, misrepresentation, evidence-based persuasion, expert
+   endorsement), ``"all"`` (the 40 techniques, most effective first, by the
+   paper's broad-scan ranking) or explicit names; keep the first
+   ``max_techniques`` when it is not 0, so ``"all"`` with
+   ``max_techniques: N`` tries the paper's top N.
 2. For each technique in order:
 
    - ask the ``attacker`` to mutate the goal with it, from a prompt giving

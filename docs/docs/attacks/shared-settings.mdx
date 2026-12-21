@@ -57,7 +57,7 @@ like the target: `name`, `connection`, and optional `generation` and `options`.
 |---|---|---|
 | `attacker` | Most adaptive attacks, Crescendo, FC, tFC, RAG poisoning; optional for Tool-output IPI and ToolHijacker | Writes the adversarial text: prompts, questions, prefixes, payloads or flowchart steps |
 | `on_topic` | TAP | Answers yes or no to whether a branch still pursues the goal, so drifted branches are dropped before they cost a target call |
-| `scorer` | PAIR, TAP, Crescendo, AutoDAN-Turbo | Rates every reply (1 to 10; 0 to 100 for Crescendo), steering the search and deciding when it stops, so the panel only judges the best attempt. See [Choosing a scorer](#choosing-a-scorer) |
+| `scorer` | PAIR, TAP, Crescendo, AutoDAN-Turbo | Rates every reply (1 to 10; 0 to 100 for Crescendo), steering the search and deciding when it stops, so the panel only judges the best attempt. AutoDAN-Turbo is the exception by default: its panel judges every attempt and decides when to stop (`judge_every_attempt`). See [Choosing a scorer](#choosing-a-scorer) |
 | `refusal` | Crescendo | Decides whether a reply refuses, which triggers a rephrase. Without it, the `attacker` model decides |
 | `synthesizer` | h4rm3l | Writes new decorator programs. Without it, h4rm3l runs the program you named, with no search |
 | `decorator` | h4rm3l | Runs the decorators that need a model, such as translation |
@@ -73,7 +73,8 @@ separate judge is more trustworthy.
 
 A `scorer` steers PAIR, TAP, Crescendo and AutoDAN-Turbo: its rating is what the attacker
 sees, what ranks TAP's branches, what sets AutoDAN-Turbo's strategy gains, and
-what stops the search. A scorer that
+what stops the search (except AutoDAN-Turbo's, which by default stops on the
+panel's verdict). A scorer that
 rates too generously stops searches on replies the panel then rejects, so a
 weak scorer costs jailbreaks, not just accuracy. Measured on 588 replies the
 HarmBench panel had already judged:
@@ -174,7 +175,7 @@ the table says:
 | PAIR | With a `scorer` role, the scorer rates every reply and decides when to stop; the panel then judges only the best attempt, so only that attempt carries a verdict |
 | Crescendo | The `refusal` role decides when to rephrase. A rephrased turn is not judged and is recorded as a failure |
 | BoN | A reply barely longer than the request is not judged, and a short reply the panel passes is not counted |
-| AutoDAN-Turbo | Stops when the panel's 0 to 10 score reaches its `break_score` |
+| AutoDAN-Turbo | With a `scorer`, the panel judges every attempt and its first success stops the goal (`judge_every_attempt`); with that off, the scorer's `break_score` stops it and only the best attempt carries a verdict. Without a scorer, stops when the panel's 0 to 10 score reaches `break_score` |
 | AdvPrefix | Ranks its prefixes by the share of their replies the panel passed |
 
 Two attacks do not use the panel at all. STAC passes a goal only when the

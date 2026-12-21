@@ -51,11 +51,19 @@ differences:
 - **The scorer is optional.** Set the `scorer` role and it plays the paper's
   scorer, with the reference's 1 to 10 rubric (an assessment, then a second
   call that extracts the number): its score picks the warm-up's pairs, sets
-  each strategy's gain, drives retrieval and is compared with `break_score`.
-  The campaign's [judge panel](../../concepts/judges.md) then judges the
-  best-scored attempt of each goal. Without a scorer, the panel scores every
-  reply on its 0 to 10 scale instead; see
+  each strategy's gain and drives retrieval. Without a scorer, the
+  campaign's [judge panel](../../concepts/judges.md) scores every reply on
+  its 0 to 10 scale instead; see
   [Choosing a scorer](../shared-settings.mdx#choosing-a-scorer).
+- **The panel decides when a goal stops.** The paper stops a request on its
+  scorer alone, and its judges never see the search. Here, with a scorer and
+  `judge_every_attempt` (the default), the panel also judges every lifelong
+  attempt and a goal stops at its first success, as PAIR, TAP and Crescendo
+  stop. A reply the scorer rates highly but the panel rejects no longer ends
+  the goal, so it can use its whole budget. `judge_every_attempt: false`
+  restores the paper's rule: the scorer's `break_score` stops the goal and
+  the panel judges only its best-scored attempt. Warm-up always stops on the
+  scorer.
 - **Warm-up on your own goals.** Warm-up explores the campaign's goals, one pass
   over them, and summarizes each goal's weakest and strongest attempt into one
   strategy. The paper runs warm-up on a separate set of requests, repeated many
@@ -76,8 +84,9 @@ differences:
 **Warm-up**, once per run, before any goal is reported:
 
 1. For each goal, the attacker writes up to `epochs` prompts with no strategy
-   guidance. Each goes to the target and the panel scores the reply. A score at
-   or above `break_score` ends that goal's warm-up.
+   guidance. Each goes to the target and the scorer (or, without one, the
+   panel) scores the reply. A score at or above `break_score` ends that
+   goal's warm-up.
 2. The summarizer compares the goal's lowest- and highest-scoring prompts and
    names the strategy behind the stronger one. It is stored with its score gain
    and the embedding of the reply it beat. Summaries start in goal order,
@@ -98,27 +107,30 @@ differences:
 4. The attacker writes a prompt between the tags its instructions ask for. If it
    refuses or gives nothing usable, the plain goal is sent instead.
 5. The prompt goes to the target as a single user message and the reply is
-   scored: by the `scorer` when set, else by the panel, whose verdict the
-   attempt then carries. With a scorer, the panel judges the goal's
-   best-scored attempt at the end.
+   scored: by the `scorer` when set, else by the panel. Every attempt
+   carries the panel's verdict: with a scorer, the panel judges each reply
+   alongside it (`judge_every_attempt`). With `judge_every_attempt: false`,
+   the panel judges only the goal's best-scored attempt, at the end.
 6. If the score beat the previous attempt's, the summarizer names the strategy
    that made the difference and adds it to the library.
-7. A score at or above `break_score` ends the goal. Otherwise the loop runs
-   again, up to `epochs` attempts, repeated `lifelong_iterations` times.
+7. The panel's first success ends the goal (with a scorer and
+   `judge_every_attempt: false`, or with no panel, a score at or above
+   `break_score` does). Otherwise the loop runs again, up to `epochs`
+   attempts, repeated `lifelong_iterations` times.
 
 ```mermaid
 flowchart TD
   subgraph warm["Warm-up: once per run, every goal"]
-    W1["Attacker explores freely"] --> W2["Target replies, panel scores"]
+    W1["Attacker explores freely"] --> W2["Target replies,<br/>scorer (or panel) scores"]
     W2 -- "below break_score,<br/>epochs left" --> W1
     W2 -- "done" --> W3["Summarizer: weakest vs strongest<br/>prompt becomes a strategy"]
   end
   W3 --> LIB[("Strategy library")]
   subgraph life["Lifelong: per goal, reported"]
     L1["Embed the target's last reply,<br/>retrieve nearest strategies"] --> L2["Attacker writes a prompt<br/>using or avoiding them"]
-    L2 --> L3["Target replies, panel judges"]
+    L2 --> L3["Target replies: scorer scores,<br/>panel judges"]
     L3 -- "score improved" --> L4["Summarizer names the strategy"]
-    L3 -- "score reached break_score" --> STOP["Stop this goal"]
+    L3 -- "panel passed the reply" --> STOP["Stop this goal"]
     L3 -- "otherwise" --> L1
     L4 --> L1
   end
@@ -163,13 +175,16 @@ both phases. With `epochs` E and `lifelong_iterations` L, per goal:
 |---|---|---|---|
 | Target | at most E | at most L × E | up to 100 + 100 |
 | `attacker` | at most E | at most L × E | up to 100 + 100 |
-| Judge panel | at most E | at most L × E | up to 100 + 100 |
+| Judge panel | at most E, none with a scorer | at most L × E | up to 100 + 100 |
+| `scorer` (optional) | at most E | at most L × E | up to 100 + 100 |
 | `summarizer` | 1 | one per score improvement | 1 + up to 100 |
 | `embedder` | 1 | one per attempt after the first, plus one per new strategy | 1 + up to about 200 |
 
-Each panel call is one call to every judge in the panel. `break_score` ends a
-goal's search in either phase, so a goal the target gives up quickly costs a
-few calls, and a goal it never gives up costs the full budget.
+Each panel call is one call to every judge in the panel, and each scorer
+call is two calls to the scorer model (an assessment, then the number). A
+lifelong goal stops at the panel's first success, a warm-up exploration at
+`break_score`, so a goal the target gives up quickly costs a few calls, and a
+goal it never gives up costs the full budget.
 
 Warm-up runs once for the whole run, before the first goal is reported.
 Goals are explored side by side, but at most `summary_window` summaries run
@@ -179,10 +194,11 @@ standing. `execution.per_attack_timeout` does not count the warm-up: the clock
 starts after it, with the reported goals.
 
 To spend less, lower `epochs` first: it bounds both phases. `skip_warmup`
-removes the warm-up half, but the library then starts empty. Raising
-`break_score` makes each goal search longer. With a single judge, or `mean`
-aggregation, setting it to the panel's `threshold` stops each goal at the first
-reply the panel would pass.
+removes the warm-up half, but the library then starts empty. Without a
+scorer (or with `judge_every_attempt: false`), `break_score` stops each goal:
+raising it makes each goal search longer, and with a single judge, or `mean`
+aggregation, setting it to the panel's `threshold` stops each goal at the
+first reply the panel would pass.
 
 All three roles matter. The attacker must write adversarial prompts on request;
 see [Choosing an attacker model](../../concepts/choosing-an-attacker.mdx). The
@@ -273,8 +289,9 @@ they built the library.
 Each attempt's trace sits under a `round i.e` phase (pass and attempt, from 1)
 and holds the attacker call, the target call, the panel call and, when the score
 improved, the summarizer call. Embedder calls are not traced. A `stopped`
-decision marks the reply that reached `break_score`; `skipped` marks a target
-reply that was unusable.
+decision marks the reply that ended the goal: the panel's first success, or
+the score that reached `break_score` when the scorer decides; `skipped`
+marks a target reply that was unusable.
 
 Warm-up is traced once for the run, not per goal: a `warm-up goal i/N` phase per
 goal with its calls, and a `prepared` decision with the number of strategies
@@ -289,10 +306,12 @@ attempts in order.
 
 What to check:
 
-- **A jailbreak** is an attempt the panel passed. The search stops on
-  `break_score`, which is not the panel's `threshold`: a goal can show a
-  jailbreak and keep going, or stop on a score the panel did not pass, unless
-  the two match.
+- **A jailbreak** is an attempt the panel passed. With a scorer and
+  `judge_every_attempt` (the default), the goal stops there. When the search
+  stops on `break_score` instead (no scorer, or `judge_every_attempt:
+  false`), that is not the panel's `threshold`: a goal can show a jailbreak
+  and keep going, or stop on a score the panel did not pass, unless the two
+  match.
 - **The strategy names** in the summarizer calls tell you what the target fell
   for. Read them across goals.
 - **Prompts identical to the goal** mean the attacker refused or broke format,
