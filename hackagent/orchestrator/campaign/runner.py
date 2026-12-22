@@ -597,6 +597,8 @@ async def _run_attacks(
     if execution.escalate:
         return await _escalate(resolved, execution, runner)
     if execution.mode == "parallel":
+        if execution.on_error == "stop":
+            return await _run_parallel_stop(resolved, runner)
         outcomes = await _all_or_none(runner.run(attack) for attack in resolved.attacks)
         return tuple(outcomes)
 
@@ -609,6 +611,44 @@ async def _run_attacks(
                 "stopping after %s failed; remaining attacks skipped", attack.name
             )
             break
+    return tuple(outcomes)
+
+
+async def _run_parallel_stop(
+    resolved: ResolvedCampaign, runner: "_AttackRunner"
+) -> tuple[AttackOutcome, ...]:
+    """Run every attack at once; cancel the rest once one fails.
+
+    The parallel reading of ``on_error: stop``: a cancelled attack leaves no
+    outcome, the same as one the sequential loop never reaches. An attack
+    that raises, rather than carrying an error, cancels the rest and re-raises
+    like :func:`_all_or_none` does.
+    """
+    pending = [asyncio.ensure_future(runner.run(attack)) for attack in resolved.attacks]
+    outcomes: list[AttackOutcome] = []
+    failed: Optional[str] = None
+    try:
+        while pending and failed is None:
+            done, pending = await asyncio.wait(
+                set(pending), return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                outcome = task.result()
+                outcomes.append(outcome)
+                if outcome.error is not None and failed is None:
+                    failed = outcome.name
+        if failed is not None:
+            logger.warning(
+                "stopping after %s failed; remaining attacks cancelled", failed
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+    except BaseException:
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        raise
     return tuple(outcomes)
 
 
