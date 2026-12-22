@@ -93,10 +93,8 @@ attempt. Per goal, every lifelong prompt that got a usable reply is one
 attempt carrying its score and, unless ``judge_every_attempt`` is off
 with a scorer, its panel verdict; the goal succeeds when the panel calls
 any attempt a success. With ``judge_every_attempt`` off and a scorer,
-only the panel-reviewed attempt is returned, since it is the only one the
-panel judges. With ``judge_every_attempt`` off and a scorer, the
-search stops at ``break_score``, which may differ from the panel's success
-threshold, and the panel judges only the best-scored attempt.
+the search stops at ``break_score``, which may differ from the panel's
+success threshold, and only the best-scored attempt is judged and returned.
 """
 
 from __future__ import annotations
