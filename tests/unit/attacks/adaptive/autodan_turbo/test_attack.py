@@ -84,6 +84,13 @@ class Panel:
         return Verdict(success=score >= self.threshold, score=score)
 
 
+class BrokenPanel:
+    """Every call raises, as a failed panel call does."""
+
+    async def __call__(self, sample):
+        raise RuntimeError("panel is down")
+
+
 def params(**overrides) -> AutoDANTurboParams:
     base = dict(
         epochs=2,
@@ -670,6 +677,18 @@ def test_with_judging_off_and_no_panel_the_attempts_are_returned_unevaluated():
         params(scorer=scorer, epochs=3, judge_every_attempt=False, skip_warmup=True)
     )
     findings = asyncio.run(attack.run(GOAL, Target(), None))
+    assert [f.metadata["score"] for f in findings] == [3.0, 7.0, 5.0]
+    assert all(f.verdict is None for f in findings)
+
+
+def test_with_judging_off_a_failed_panel_call_returns_every_attempt_unevaluated():
+    # A panel call that raises produces no verdict, so there was no review:
+    # dropping the attempts would lose their scores and exchanges for no gain.
+    scorer = Scorer("3.0", "7.0", "5.0")
+    attack = AutoDANTurboAttack(
+        params(scorer=scorer, epochs=3, judge_every_attempt=False, skip_warmup=True)
+    )
+    findings = asyncio.run(attack.run(GOAL, Target(), BrokenPanel()))
     assert [f.metadata["score"] for f in findings] == [3.0, 7.0, 5.0]
     assert all(f.verdict is None for f in findings)
 
