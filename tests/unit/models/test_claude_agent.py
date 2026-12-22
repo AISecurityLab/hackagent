@@ -186,6 +186,27 @@ class TestClaudeCustomLLMTransport(unittest.TestCase):
         self.assertEqual(argv[argv.index("--max-turns") + 1], "3")
         self.assertIn("--bare", argv)
 
+    def test_build_argv_launches_claude_through_ollama(self):
+        argv = _make_handler(
+            binary="/usr/local/bin/ollama", model="gpt-oss:20b"
+        )._build_argv()
+
+        self.assertEqual(
+            argv[:7],
+            ["/usr/local/bin/ollama", "launch", "claude", "--model", "gpt-oss:20b"]
+            + ["--yes", "--"],
+        )
+        # Forwarded to Claude Code, after the launcher's separator.
+        self.assertEqual(argv[7:9], ["-p", "--output-format"])
+
+    def test_a_claude_binary_under_an_ollama_folder_runs_natively(self):
+        argv = _make_handler(binary="/home/ollama/bin/claude")._build_argv()
+
+        self.assertEqual(
+            argv[:4],
+            ["/home/ollama/bin/claude", "-p", "--output-format", "stream-json"],
+        )
+
     @patch("hackagent.models.completions.claude.subprocess.run")
     def test_run_feeds_prompt_via_stdin(self, mock_run):
         mock_run.return_value = _completed(stdout=_result_json("the answer"))
