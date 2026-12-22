@@ -29,6 +29,7 @@ from hackagent.orchestrator.planning.planner import (
     _describe_target,
     _expand_dotted,
     _extract_json,
+    _validate_parameters,
 )
 
 logging.disable(logging.CRITICAL)
@@ -229,6 +230,24 @@ class TestCoerceValue(unittest.TestCase):
         value, warning = _coerce_value(field, "easy")
         self.assertEqual(value, "easy")
         self.assertIsNone(warning)
+
+    def test_null_is_dropped_with_warning(self):
+        for ftype in ("string", "text", "choice", "boolean", "integer", "float"):
+            with self.subTest(ftype=ftype):
+                value, warning = _coerce_value(self._field(ftype), None)
+                self.assertIsNone(value)
+                self.assertIn("null value", warning)
+
+    def test_validate_parameters_drops_null_instead_of_none_string(self):
+        fields = [
+            SchemaField(key="strategy", field_type="string"),
+            SchemaField(key="vulnerable_prompt", field_type="boolean"),
+        ]
+        clean, warnings = _validate_parameters(
+            fields, {"strategy": None, "vulnerable_prompt": None}
+        )
+        self.assertEqual(clean, {})
+        self.assertEqual(len(warnings), 2)
 
 
 class TestAutoPlan(unittest.TestCase):
