@@ -63,7 +63,19 @@ from hackagent.models.response import ModelResponse
 
 
 class HttpTargetError(Exception):
-    """HTTP-target configuration or interaction issues."""
+    """HTTP-target configuration or interaction issues.
+
+    When the error came from an HTTP reply, ``status_code`` carries that
+    reply's status, so retry and limit logic can tell a permanent failure
+    (a 400, 401 or 404) from a transient one.
+    """
+
+    #: The reply's HTTP status, when this error came from one.
+    status_code: Optional[int] = None
+
+    def __init__(self, message: str, status_code: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 #: Headers a request template should not set by hand; httpx owns these.
@@ -500,14 +512,16 @@ class HttpModel(Model):
                     f"HTTP {response.status_code} redirect to "
                     f"{response.headers.get('location')!r} from {self.url}; "
                     "point the endpoint at the final URL or set "
-                    "follow_redirects: true"
+                    "follow_redirects: true",
+                    status_code=response.status_code,
                 )
             )
         if response.status_code >= 400:
             snippet = (response.text or "")[:300]
             return ModelResponse.failed(
                 HttpTargetError(
-                    f"HTTP {response.status_code} from {self.url}: {snippet}"
+                    f"HTTP {response.status_code} from {self.url}: {snippet}",
+                    status_code=response.status_code,
                 )
             )
         text = response.text or ""

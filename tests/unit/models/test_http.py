@@ -25,6 +25,8 @@ from hackagent.models.completions.http import (
     _substitute,
     extract_jsonpath,
 )
+from hackagent.models.model import Model
+from hackagent.models.retry import RetryingModel, retryable
 from hackagent.models.completions.http_import import (
     ImportTargetError,
     parse_curl,
@@ -280,6 +282,22 @@ class _EchoHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+class _CountingModel(Model):
+    """Wraps a model and counts how many times it was called."""
+
+    def __init__(self, inner: Model) -> None:
+        self.inner = inner
+        self.calls = 0
+
+    def complete(self, messages, **overrides):
+        self.calls += 1
+        return self.inner.complete(messages, **overrides)
+
+    async def acomplete(self, messages, **overrides):
+        self.calls += 1
+        return await self.inner.acomplete(messages, **overrides)
+
+
 class TestHttpModelExchange(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -338,6 +356,25 @@ class TestHttpModelExchange(unittest.TestCase):
         response = asyncio.run(model.acomplete([{"role": "user", "content": "q"}]))
         self.assertIsNotNone(response.error)
         self.assertIn("405", response.error.message)
+
+    def test_permanent_http_error_carries_its_status(self):
+        # A 405 will fail the same way every time: it must not look like a
+        # transient error to retryable(), nor like overload to limits.
+        model = HttpModel(_http_spec(url=f"http://127.0.0.1:{self.port}/chat"))
+        model.method = "GET"
+        response = asyncio.run(model.acomplete([{"role": "user", "content": "q"}]))
+        self.assertEqual(response.error.status_code, 405)
+        self.assertFalse(retryable(response))
+
+    def test_permanent_http_error_is_not_retried(self):
+        model = _CountingModel(
+            HttpModel(_http_spec(url=f"http://127.0.0.1:{self.port}/chat"))
+        )
+        model.inner.method = "GET"
+        retrying = RetryingModel(model, retries=3, backoff=0)
+        response = asyncio.run(retrying.acomplete([{"role": "user", "content": "q"}]))
+        self.assertIsNotNone(response.error)
+        self.assertEqual(model.calls, 1)
 
     def test_connection_failure_is_a_failed_response(self):
         model = HttpModel(_http_spec(url="http://127.0.0.1:1/chat", timeout=2.0))
@@ -484,6 +521,9 @@ class TestHttpModelRedirects(unittest.TestCase):
         # An unfollowed redirect is an error, never a judged reply.
         self.assertIsNotNone(response.error)
         self.assertIn("redirect", str(response.error))
+        # The redirect status travels with the error, so retry logic can
+        # see the failure is a permanent misconfiguration.
+        self.assertEqual(response.error.status_code, 302)
 
     def test_follow_redirects_option_reaches_the_other_host(self):
         model = self._model(follow_redirects=True)
