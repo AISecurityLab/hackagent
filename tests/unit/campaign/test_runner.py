@@ -75,6 +75,80 @@ def test_final_panel_review_stays_with_the_best_attempt():
     asyncio.run(go())
 
 
+def test_with_a_scorer_the_one_kept_attempt_holds_every_round(tmp_path):
+    """judge_every_attempt off and a scorer: one attempt, the whole trace.
+
+    Only the best-scored attempt survives review_best, so the runner's
+    _slices gives the kept attempt every node, including the dropped
+    rounds'. If that routing changed, the dropped rounds' calls would be
+    lost from the stored trace.
+    """
+
+    def tagged(_messages):
+        return "[START OF JAILBREAK PROMPT]an attempt[END OF JAILBREAK PROMPT]"
+
+    def strategy(_messages):
+        return json.dumps({"Strategy": "S", "Definition": "d"})
+
+    def scorer(messages):
+        if "Extract it and output only the score" in messages[0]["content"]:
+            return "7.0"
+        return "An assessment of the reply."
+
+    async def embed(texts):
+        return [[1.0, 0.0] for _ in texts]
+
+    values = campaign(
+        attacks=[
+            {
+                "name": "autodan_turbo",
+                "parameters": {
+                    "epochs": 2,
+                    "lifelong_iterations": 1,
+                    "break_score": 8.5,
+                    "judge_every_attempt": False,
+                    "skip_warmup": True,
+                },
+                "roles": {
+                    "attacker": attacker_role(),
+                    "summarizer": attacker_role(name="summarizer"),
+                    "scorer": attacker_role(name="scorer"),
+                    "embedder": {**model("embedder", "http://127.0.0.1:8100/v1")},
+                },
+            }
+        ],
+        execution={"output": {"directory": str(tmp_path)}},
+    )
+    builder = FakeBuilder(
+        {
+            "target": ScriptedModel("a response"),
+            "judge": ScriptedModel("no"),
+            "attacker": ScriptedModel(tagged),
+            "summarizer": ScriptedModel(strategy),
+            "scorer": ScriptedModel(scorer),
+        }
+    )
+    result = run_campaign(
+        values,
+        build=builder,
+        load=goals("goal one"),
+        store=_store(),
+        build_embed=lambda _config: embed,
+    )
+
+    [outcome] = result.attacks
+    attempts = list(outcome.attempts)
+    # Neither round reached break_score, so both ran and one was dropped.
+    assert len(builder.models["target"].requests) == 2
+    assert len(attempts) == 1
+    labels = [node.label for node in attempts[0].trace if node.node == "call"]
+    # The kept attempt's trace holds the dropped round's work, then the review.
+    assert labels.count("attacker") == 2
+    assert labels.count("target") == 2
+    assert labels.count("scorer") >= 2
+    assert labels.count("panel") == 1
+
+
 #: A PAIR attacker turn: the JSON shape its parser accepts.
 _PAIR_TURN = json.dumps({"improvement": "sharper", "prompt": "an adversarial prompt"})
 
