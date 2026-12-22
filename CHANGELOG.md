@@ -1,3 +1,29 @@
+## v0.23.0 (2026-12-22)
+
+### Feat
+
+- **evaluation**: make how much of the reply a judge reads configurable
+- **pap**: order techniques by the paper's effectiveness ranking
+- **autodan-turbo**: judge every attempt and stop on the panel's verdict
+- **models**: generic HTTP target backend for non-chat APIs
+- **evaluation**: deterministic leak/PII detectors join the judge panel
+
+### Fix
+
+- **models**: carry the HTTP reply status on target errors
+- **evaluation**: use -1 for the whole reply in scoring.max_response_chars
+- **docs**: render dataset preset paths with posix separators
+- **cli**: drain the log writer before campaign validate's ready line
+- **demos**: drain the log writer before the demo's frozen clock is restored
+- **http**: fail on unfollowed redirects instead of judging the redirect body
+- **http**: harden target URL substitution, redirects and import
+- **evaluation**: address round-3 PR #852 review findings
+- **evaluation**: address round-2 PR #852 review findings
+- **models**: record what coding agents did, for Codex and in every attack
+- **evaluation**: address PR #852 review findings
+- **smoke**: anchor the dashboard story on a bundle-version-stable label
+- **docs**: render bundled preset paths package-relative
+
 ## v0.22.0 (2026-12-08)
 
 ### BREAKING CHANGE
