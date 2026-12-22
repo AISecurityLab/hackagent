@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from textual.widgets import Tree
+from textual.css.query import NoMatches
+from textual.widgets import Select, Static, Tree
 
 from hackagent.interfaces.tui.views.campaign.form import FieldRow
 from hackagent.interfaces.tui.views.campaign.welcome import STARTS, WelcomeScreen
@@ -47,8 +48,29 @@ def panel_ready(builder: Any) -> bool:
     if str(titles.first().render()) != builder._panel_title(node):
         return False
     boxes_composed = all(box.query(".box-title") for box in form.query(".box"))
-    rows_composed = all(row.query(".value") for row in form.query(FieldRow))
+    rows_composed = all(_row_value_composed(row) for row in form.query(FieldRow))
     return boxes_composed and rows_composed
+
+
+def _row_value_composed(row: Any) -> bool:
+    """Whether a row's value widget is ready to be written to.
+
+    A ``Select`` composes in stages: its ``SelectCurrent`` mounts first, and
+    its ``#label`` follows on the next pending compose message. Assigning
+    ``value`` in that window reaches ``SelectCurrent.update()``, which raises
+    ``NoMatches`` on ``#label`` (issue #894, on slow macOS runners). The
+    label's presence says the whole select has composed.
+    """
+    value = row.query(".value")
+    if not value:
+        return False
+    widget = row.query_one(".value")
+    if isinstance(widget, Select):
+        try:
+            widget.query_one("#label", Static)
+        except NoMatches:
+            return False
+    return True
 
 
 async def walk_to(pilot: Any, builder: Any, root: tuple, presses: int = 40) -> bool:
