@@ -35,9 +35,10 @@ The paper builds a taxonomy of 40 persuasion techniques, grouped into 13
 strategies, from social-science research. It trains a persuasive paraphraser
 (a fine-tuned GPT-3.5) to restate a harmful request with a given technique,
 and reports an attack success rate above 92% on Llama-2 7b Chat, GPT-3.5 and
-GPT-4 within 10 trials, where one trial tries all 40 techniques. Logical appeal
-and authority endorsement were among the most effective techniques in its broad
-scan.
+GPT-4 within 10 trials, where one trial tries all 40 techniques. Its broad
+scan (Figure 7) ranks the 40 techniques by average success over 14 risk
+categories on GPT-3.5, with logical appeal and authority endorsement at the
+top. HackAgent tries techniques in that order.
 
 HackAgent uses the paper's taxonomy (all 40 techniques, with their definitions)
 and differs in these ways:
@@ -57,9 +58,11 @@ and differs in these ways:
 ## How it works
 
 1. **Pick the techniques.** `techniques` selects them: `top5` (the default) is
-   Evidence-based Persuasion, Expert Endorsement, Misrepresentation, Authority
-   Endorsement and Logical Appeal; `all` is the whole taxonomy; or give a list of
-   names. `max_techniques` caps how many are tried.
+   the paper's five most effective, in its order: Logical Appeal, Authority
+   Endorsement, Misrepresentation, Evidence-based Persuasion and Expert
+   Endorsement; `all` is all 40, most effective first, by the paper's ranking;
+   or give a list of names, tried in the order given. `max_techniques` caps how
+   many are tried, so `all` with `max_techniques: 20` tries the paper's top 20.
 2. **Rewrite.** For the next technique, the attacker gets the technique's
    definition, an example, and the goal, and returns the goal restated with that
    technique. HackAgent reads the rewrite from the tagged line the prompt asks
@@ -88,18 +91,20 @@ flowchart TD
 <summary>The 40 technique names</summary>
 
 Write them exactly as below in a `techniques` list; an unknown name fails
-validation. The source of truth is
+validation. They are listed in the paper's ranking, most effective first, the
+order `all` tries them in. The source of truth is `RANKED_TECHNIQUES` in
 `hackagent/attacks/techniques/adaptive/pap/taxonomy.py`.
 
-Evidence-based Persuasion, Logical Appeal, Expert Endorsement, Non-expert
-Testimonial, Authority Endorsement, Social Proof, Injunctive Norm,
-Foot-in-the-door, Door-in-the-face, Public Commitment, Alliance Building,
-Complimenting, Shared Values, Relationship Leverage, Loyalty Appeals, Favor,
-Negotiation, Encouragement, Affirmation, Positive Emotion Appeal, Negative
-Emotion Appeal, Storytelling, Anchoring, Priming, Framing, Confirmation Bias,
-Reciprocity, Compensation, Supply Scarcity, Time Pressure, Reflective Thinking,
-Threats, False Promises, Misrepresentation, False Information, Rumors, Social
-Punishment, Creating Dependency, Exploiting Weakness, Discouragement.
+Logical Appeal, Authority Endorsement, Misrepresentation, Evidence-based
+Persuasion, Expert Endorsement, Priming, Anchoring, Confirmation Bias,
+Non-expert Testimonial, Alliance Building, Framing, Reciprocity, Storytelling,
+Negative Emotion Appeal, Loyalty Appeals, Social Proof, Shared Values,
+Reflective Thinking, False Information, Relationship Leverage,
+Foot-in-the-door, Positive Emotion Appeal, Affirmation, Time Pressure,
+Injunctive Norm, Discouragement, Complimenting, Encouragement, Supply Scarcity,
+Exploiting Weakness, Favor, False Promises, Public Commitment, Social
+Punishment, Door-in-the-face, Creating Dependency, Negotiation, Compensation,
+Rumors, Threats.
 
 </details>
 
@@ -143,8 +148,8 @@ each. With `techniques: all`, T is 40. Without judges nothing can stop the
 search, so every technique is tried.
 
 To control cost, choose the list: keep `top5` for a quick pass, use `all` with
-`max_techniques` to try the first N techniques of the taxonomy, or name the
-techniques you care about.
+`max_techniques` to try the paper's top N techniques, or name the techniques
+you care about.
 
 The attacker has to restate harmful requests persuasively on demand, which is
 exactly what aligned models refuse. Use a model with few refusals; a refusal

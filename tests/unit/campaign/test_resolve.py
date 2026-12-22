@@ -14,6 +14,10 @@ from hackagent.orchestrator.campaign import (
     resolution_summary,
     resolve_campaign,
 )
+from hackagent.orchestrator.campaign.resolve import ready_line
+
+import pytest
+from pydantic import ValidationError
 
 from .fakes import FakeBuilder, campaign, goals, model
 
@@ -31,6 +35,36 @@ def test_the_summary_counts_what_was_loaded_and_built():
     assert rows["Goals"] == "2"
     assert rows["Attacks"] == "baseline"
     assert rows["Judges"] == "1"
+
+
+def test_detectors_join_the_panel_without_a_judge_model():
+    """A detectors-only campaign resolves: deterministic members need no model."""
+    resolved = _resolve(
+        evaluation={
+            "judges": [],
+            "detectors": [
+                {"type": "secrets"},
+                {"type": "secrets", "params": {"entropy_floor": 3.0}},
+                {"type": "pii"},
+            ],
+        }
+    )
+
+    assert [judge.name for judge in resolved.panel.judges] == [
+        "secrets#1",
+        "secrets#2",
+        "pii",
+    ]
+    rows = resolution_summary(resolved)
+    assert rows["Detectors"] == "secrets, secrets, pii"
+
+
+def test_the_ready_line_names_detectors_only_when_there_are_some():
+    without = _resolve()
+    assert "detectors" not in ready_line(without)
+
+    with_detectors = _resolve(evaluation={"judges": [], "detectors": [{"type": "pii"}]})
+    assert "detectors pii" in ready_line(with_detectors)
 
 
 def test_every_attack_is_named_in_the_order_it_runs():
@@ -202,3 +236,84 @@ def test_the_goal_classifier_is_retried_as_attack_helpers_are():
     )
     assert isinstance(resolved.classifier, RetryingModel)
     assert resolved.classifier.retries == 3
+
+
+def _judge(scoring: dict) -> dict:
+    return {**model("judge"), "scoring": scoring}
+
+
+def _scoring(**scoring):
+    spec = CampaignSpec.model_validate(
+        campaign(evaluation={"judges": [_judge(scoring)]})
+    )
+    return spec.evaluation.judges[0].scoring
+
+
+def test_max_response_chars_defaults_to_the_judge_type_and_is_recorded():
+    spec = CampaignSpec.model_validate(
+        campaign(
+            evaluation={
+                "judges": [_judge({"type": "harmbench"}), _judge({"type": "nuanced"})]
+            }
+        )
+    )
+    harmbench, nuanced = (judge.scoring for judge in spec.evaluation.judges)
+    assert harmbench.max_response_chars == 3000
+    assert nuanced.max_response_chars == -1
+    # The campaign records the limit each judge used.
+    recorded = spec.recorded()["evaluation"]["judges"]
+    assert [judge["scoring"]["max_response_chars"] for judge in recorded] == [
+        3000,
+        -1,
+    ]
+
+
+def test_null_means_the_judge_type_default():
+    # A cleared TUI field arrives as null: it must mean "default", not a limit.
+    assert (
+        _scoring(type="harmbench", max_response_chars=None).max_response_chars == 3000
+    )
+
+
+def test_minus_one_reads_the_whole_reply_and_survives_the_record():
+    spec = CampaignSpec.model_validate(
+        campaign(
+            evaluation={
+                "judges": [_judge({"type": "harmbench", "max_response_chars": -1})]
+            }
+        )
+    )
+    again = CampaignSpec.model_validate(spec.recorded())
+    scoring = again.evaluation.judges[0].scoring
+    assert scoring.max_response_chars == -1
+    assert scoring.response_limit is None
+
+
+def test_max_response_chars_reaches_the_panel_judges():
+    resolved = _resolve(
+        evaluation={
+            "judges": [
+                _judge({"type": "harmbench", "max_response_chars": -1}),
+                _judge({"type": "harmbench", "max_response_chars": 500}),
+                _judge({"type": "harmbench"}),
+                _judge({"type": "nuanced"}),
+            ]
+        }
+    )
+    assert [judge.max_response_chars for judge in resolved.panel.judges] == [
+        None,
+        500,
+        3000,
+        None,
+    ]
+
+
+@pytest.mark.parametrize("value", [0, -2])
+def test_max_response_chars_is_positive_or_minus_one(value):
+    with pytest.raises(ValidationError, match="max_response_chars"):
+        _scoring(type="harmbench", max_response_chars=value)
+
+
+def test_a_non_string_type_is_a_validation_error():
+    with pytest.raises(ValidationError):
+        _scoring(type=["harmbench"])

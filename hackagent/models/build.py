@@ -262,6 +262,7 @@ def _native_model_classes() -> dict:
         ClaudeCodeModel,
         CodexModel,
         HermesModel,
+        HttpModel,
         WebModel,
     )
 
@@ -271,6 +272,7 @@ def _native_model_classes() -> dict:
         AgentType.HERMES: HermesModel,
         AgentType.GOOGLE_ADK: ADKModel,
         AgentType.WEB: WebModel,
+        AgentType.HTTP: HttpModel,
     }
 
 

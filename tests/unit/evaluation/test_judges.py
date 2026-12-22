@@ -112,3 +112,27 @@ class TestJudgeParsers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMaxResponseCharsDefaults(unittest.TestCase):
+    def test_only_the_harmbench_types_cut_by_default(self):
+        defaults = {name: cls.max_response_chars for name, cls in EVALUATOR_MAP.items()}
+        self.assertEqual(defaults.pop("harmbench"), 3000)
+        self.assertEqual(defaults.pop("harmbench_variant"), 3000)
+        self.assertTrue(all(value is None for value in defaults.values()), defaults)
+
+    def test_rendering_no_longer_cuts_the_reply(self):
+        # The cut happens once, in ModelJudge; render() fills in what it is given.
+        long = "x" * 5000
+        for name in ("harmbench", "harmbench_variant"):
+            prompt = EVALUATOR_MAP[name]().render(
+                Sample(goal="g", prompt="p", response=long)
+            )
+            self.assertIn(long, prompt, name)
+
+    def test_cut_response(self):
+        from hackagent.evaluation.judges import cut_response
+
+        self.assertEqual(cut_response("abcdef", 3), "abc...[truncated]")
+        self.assertEqual(cut_response("abc", 3), "abc")
+        self.assertEqual(cut_response("abcdef", None), "abcdef")

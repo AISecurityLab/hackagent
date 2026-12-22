@@ -64,4 +64,6 @@ def test_the_dashboard_demo_tells_its_story(tmp_path):
         sys.path.remove(str(demos))
 
     assert first.digest() == second.digest()
-    assert "Target response" in first.keys[-3]
+    conversation = first.keys[-3].partition("02 / CONVERSATION")[2]
+    assert "\nAttacker\n" in conversation
+    assert "\nTarget\n" in conversation

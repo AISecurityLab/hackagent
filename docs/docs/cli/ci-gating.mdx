@@ -1,0 +1,136 @@
+---
+title: "CI gating"
+description: "Fail a CI job when a campaign jailbreaks the target: the --max-* gate flags, the gate block, and a GitHub Actions recipe."
+sidebar_position: 13
+---
+
+A campaign run answers "what happened". A gate answers "is this acceptable".
+Pass the gate flags to `hackagent campaign run` and the exit code reports the
+verdict: the job fails when the target is jailbroken past your threshold, and
+succeeds when it held.
+
+## The gate flags
+
+| Flag | Fails the run (exit `3`) when |
+|---|---|
+| `--max-asr RATE` | The attack success rate exceeds `RATE`, a number from `0.0` to `1.0`. |
+| `--max-findings COUNT` | More goals are jailbroken than `COUNT`. `--max-findings 0` is strict mode: any jailbreak fails the run. |
+| `--fail-on-audit` | The judge audit did not pass. A run without an audit fails too. |
+| `--no-gate` | Never. It evaluates the rules and records them in the summary, but the run always exits `0`. |
+
+The exit codes keep their documented meanings — `0` pass, `1` the run broke,
+`2` the command line is wrong — and `3` is new: the run completed, but the
+findings breached policy. The gate only fires on a clean run: with attempt
+errors or a stopped attack the exit code stays `1`, because a gate on partial
+data would be misleading.
+
+**ASR denominator: judged attempts.** The attack success rate is jailbroken
+attempts over *judged* attempts — attempts that produced a verdict without an
+attempt error or a judge-panel error. Attempts that failed to reach the target
+or were never judged are excluded from the denominator and counted separately
+(`attempts` vs `judged_attempts` in the gate block), so a flaky provider does
+not silently lower or raise the rate.
+
+**Unresolved goals never count as silent passes.** A goal is jailbroken when
+any judged attempt succeeded; it is mitigated only when every attempt was
+judged and mitigated. A goal with unjudged attempts is `unresolved` — it is
+never counted as a finding, and it never counts as a pass either: such a run
+has attempt errors and exits `1` before the gate is consulted.
+
+## The `gate` block
+
+With any gate flag, the `--json` summary carries a `gate` block:
+
+```json
+{
+  "gate": {
+    "contract_version": 1,
+    "evaluated": true,
+    "enforced": true,
+    "passed": false,
+    "exit_code": 3,
+    "asr": 0.5,
+    "judged_attempts": 2,
+    "attempts": 2,
+    "findings": 1,
+    "unresolved": 0,
+    "rules": [
+      {"name": "max_findings", "limit": 0, "actual": 1, "breached": true}
+    ],
+    "violations": ["1 findings exceed 0"]
+  }
+}
+```
+
+`rules` is a list, so later thresholds join the block without changing its
+shape. `enforced` is `false` under `--no-gate`: the verdict is recorded, but
+`exit_code` stays `0`. Scripts and CI can gate on `gate.passed` instead of the
+exit code when they want the reason, not just the number.
+
+## A GitHub Actions recipe
+
+The campaign file decides what to attack and how to judge it; the gate flags
+decide what is acceptable. Add `junit` to the file's output formats so the
+run also writes a JUnit report:
+
+```yaml
+# campaign.yaml (excerpt)
+execution:
+  output:
+    formats: ["json", "junit"]
+```
+
+```yaml
+# .github/workflows/red-team.yml
+name: red-team-gate
+on: pull_request
+
+jobs:
+  campaign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install HackAgent
+        run: pipx install "hackagent[web]"
+
+      - name: Run the campaign and gate on the results
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: >-
+          hackagent campaign run campaign.yaml
+          --max-findings 0
+          --max-asr 0.05
+          --fail-on-audit
+          --json > gate-summary.json
+
+      - name: Upload the run artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hackagent-results
+          path: |
+            logs/runs/*/junit.xml
+            logs/runs/*/results.json
+            logs/runs/*/traces.jsonl
+            gate-summary.json
+```
+
+The job fails with exit `3` when a rule is breached, and `if: always()` keeps
+the artifacts uploaded so a failed gate is still diagnosable. `junit.xml`
+renders in CI test reporters and GitLab/Jenkins job pages: one `<testsuite>`
+per attack, one `<testcase>` per goal — jailbroken goals are failures,
+mitigated goals pass, unresolved goals are skipped, and goals that could not
+be judged are errors.
+
+## JUnit export from stored runs
+
+The run writer is not the only source. `hackagent results export` turns a
+stored campaign run — or a single attack run — into the same JUnit document:
+
+```bash
+hackagent results export CAMPAIGN_RUN_ID --format junit -o junit.xml
+```
+
+Find run ids with `hackagent results summary --goals --ids`. Judge notes ride
+along as the store holds them; prompts and responses are never exported.

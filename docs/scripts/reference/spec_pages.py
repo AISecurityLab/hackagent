@@ -382,6 +382,7 @@ def _agent_types() -> str:
         AgentType.HERMES: "hermes",
         AgentType.GOOGLE_ADK: "google-adk",
         AgentType.WEB: "web",
+        AgentType.HTTP: "http",
     }
     native = _native_model_classes()
     chat, agents, unsupported = [], [], []
@@ -459,7 +460,14 @@ def _judge_types() -> str:
 
 def _presets() -> str:
     """The built-in dataset presets, from the preset registry."""
+    from pathlib import Path
+
+    import hackagent
     from hackagent.datasets.presets import PRESETS
+
+    # Bundled files (e.g. the probe pack) carry an absolute path at import
+    # time; render them package-relative so the page is machine-independent.
+    package_dir = Path(hackagent.__file__).resolve().parent
 
     rows = []
     for name, config in sorted(PRESETS.items()):
@@ -467,6 +475,8 @@ def _presets() -> str:
         source = (
             config.get("data_files") or config.get("path") or config.get("url") or ""
         )
+        if isinstance(source, str) and source.startswith(str(package_dir)):
+            source = "<hackagent>/" + Path(source).relative_to(package_dir).as_posix()
         rows.append(
             [
                 f"`{name}`",

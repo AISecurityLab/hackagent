@@ -10,6 +10,7 @@
 - :mod:`.runner`: the async goal pipeline and :func:`run_campaign`
 - :mod:`.tracking`: store records of each attack run
 - :mod:`.results`: attempts, outcomes, and output files
+- :mod:`.gating`: CI threshold rules and the ``gate`` block of the summary
 - :mod:`.audit`: the ``evaluation.audit`` block, run before the attacks
 - :mod:`.preflight`: check every model answers before attacking
 """
@@ -35,6 +36,7 @@ from hackagent.orchestrator.campaign.check import (
     Issue,
     campaign_issues,
 )
+from hackagent.orchestrator.campaign.gating import GateRules, gate_block
 from hackagent.orchestrator.campaign.loader import load_campaign
 from hackagent.orchestrator.campaign.overrides import (
     EndpointOverrides,
@@ -81,6 +83,7 @@ __all__ = [
     "CampaignResult",
     "CampaignSpec",
     "EndpointOverrides",
+    "GateRules",
     "ResolvedCampaign",
     "ServerReadiness",
     "apply_endpoint_overrides",
@@ -88,6 +91,7 @@ __all__ = [
     "bind_gateway",
     "campaign_models",
     "format_report",
+    "gate_block",
     "installed_models",
     "is_gateway",
     "key_envs",

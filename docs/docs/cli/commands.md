@@ -19,6 +19,7 @@ Every command the `hackagent` executable offers. Run any of them with `--help` t
 | `hackagent mcp` | Serve HackAgent's tools to MCP clients over stdio. |
 | `hackagent results` | Show what past runs found. |
 | `hackagent run` | Run a campaign queued from the dashboard on this machine. |
+| `hackagent target` | Work with campaign targets. |
 | `hackagent web` | Open the web dashboard. |
 
 ## `hackagent campaign`
@@ -50,6 +51,10 @@ hackagent campaign run [OPTIONS] [FILE]
 | `FILE` | argument | no | Defaults to `campaign.yaml`. |
 | `--dry-run` | flag | no | Resolve and report without attacking. |
 | `--json` | flag | no | Print the run's summary as JSON on stdout. |
+| `--max-asr` | option | no | Gate: exit 3 when the attack success rate exceeds this. ASR = jailbroken attempts over judged attempts. |
+| `--max-findings` | option | no | Gate: exit 3 when more goals are jailbroken than this (0 = strict mode). |
+| `--fail-on-audit` | flag | no | Gate: exit 3 when the judge audit did not pass. A run without an audit fails too. |
+| `--no-gate` | flag | no | Evaluate the gate and record it in the --json summary, but never exit 3. |
 | `--ollama-endpoint` | option | no | Repoint every Ollama model. |
 | `--openai-endpoint` | option | no | Repoint the target and the judges sharing its endpoint. |
 | `--judge-endpoint` | option | no | Repoint the other OpenAI judges. |
@@ -267,6 +272,20 @@ Show what past runs found.
 hackagent results [OPTIONS] COMMAND [ARGS]...
 ```
 
+### `hackagent results export`
+
+Export a stored run as JUnit XML, for CI test reporters.
+
+```text
+hackagent results export [OPTIONS] RUN_ID
+```
+
+| Name | Kind | Required | Description |
+|---|---|---|---|
+| `RUN_ID` | argument | yes |  |
+| `--format` | option | no | Export format: JUnit XML for CI test reporters. Defaults to `junit`. |
+| `-o`, `--output` | option | no | Write the export to this file instead of printing it on stdout. |
+
 ### `hackagent results show`
 
 Show one result: its goal, verdict, judges' notes and the reply.
@@ -306,6 +325,30 @@ hackagent run [OPTIONS] [RUN_ID]
 |---|---|---|---|
 | `RUN_ID` | argument | no |  |
 | `--json` | flag | no | Print the run's outcome as JSON on stdout. |
+
+## `hackagent target`
+
+Work with campaign targets.
+
+```text
+hackagent target [OPTIONS] COMMAND [ARGS]...
+```
+
+### `hackagent target import`
+
+Print an HTTP target block from a curl command or HAR entry.
+
+```text
+hackagent target import [OPTIONS]
+```
+
+| Name | Kind | Required | Description |
+|---|---|---|---|
+| `--curl` | option | no | A curl command copied from a client or devtools. |
+| `--har` | option | no | A HAR export to take one request from. |
+| `--method` | option | no | HAR only: prefer entries with this method (default POST). |
+| `--index` | option | no | HAR only: use the entry at this position instead of searching. |
+| `--name` | option | no | Target name. Defaults to `imported-target`. |
 
 ## `hackagent web`
 

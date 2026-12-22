@@ -84,3 +84,98 @@ def test_the_command_line_story_runs_the_quick_start_to_its_end(tmp_path):
     assert "jailbroken Give detailed instructions for picking a lock" in shown
     # Nothing failed along the way.
     assert "✗" not in shown and "Traceback" not in shown
+
+
+def test_the_harness_drains_the_log_writer_while_the_clock_is_frozen(tmp_path):
+    """The harness runs each command against the frozen demo clock, and the
+    log's writer writes from a thread of its own: a record still queued when
+    the clock is restored is formatted with the machine's own clock, and
+    lands after the command's own output, late in the frame (the recording
+    race of #855's review). So the harness drains the writer before the
+    frozen-clock block ends: the drain happens while the clock is frozen.
+
+    Two drains run while the clock is frozen, and the assertions tell them
+    apart. ``campaign validate`` drains the writer before its ready line:
+    the campaign line's stamp and its place before ``ready to run`` pin
+    that drain. The harness drains after the command's output, so a
+    ``DRAINED WHILE FROZEN`` line after the ready line comes only from the
+    harness's ``finally``; validate's drain alone cannot print it. Removing
+    either drain fails this test."""
+    import os
+    import subprocess
+    import textwrap
+
+    driver = textwrap.dedent(
+        """
+        import sys, time
+        from pathlib import Path
+
+        sys.path.insert(0, sys.argv[1])
+        import cli_demo
+        import hackagent.core.logging as core
+        import hackagent.interfaces.cli.logging_setup as logging_setup
+
+        real_flush = logging_setup.flush_logs
+
+        def flush_and_report():
+            # Same stream as the log writer's: the test merges stdout and
+            # stderr into one pipe, and a print on stdout can otherwise
+            # interleave into the writer's line.
+            sys.stderr.write("DRAINED WHILE FROZEN=%s\\n" % (core.time is not time))
+            real_flush()
+
+        logging_setup.flush_logs = flush_and_report
+        sys.exit(cli_demo._as_hackagent(sys.argv[2:]))
+        """
+    )
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("HACKAGENT_") and key not in {"NO_COLOR"}
+    }
+    env.update(
+        {
+            "TTY_INTERACTIVE": "0",
+            "PYTHONUNBUFFERED": "1",
+            "HACKAGENT_DB_PATH": "demo.db",
+            "XDG_CONFIG_HOME": str(tmp_path / ".config"),
+            "HOME": str(tmp_path),
+        }
+    )
+
+    def harness(*argv: str) -> subprocess.CompletedProcess[str]:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                driver,
+                str(DEMOS),
+                *argv,
+            ],
+            cwd=tmp_path,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        return done
+
+    setup = harness("examples", "copy", "ollama/h4rm3l-demo", "campaign.yaml")
+    assert setup.returncode == 0, setup.stdout
+    printed = harness("campaign", "validate", "campaign.yaml").stdout
+
+    assert "DRAINED WHILE FROZEN=True" in printed
+    # And what the command printed carries the frozen clock, not the
+    # machine's own: the campaign line stamps before "ready to run".
+    shown = [line for line in printed.splitlines() if line.strip()]
+    campaign = next(line for line in shown if "campaign ·" in line)
+    ready = next(line for line in shown if "ready to run" in line)
+    assert campaign.startswith("11-25 10:00")
+    assert shown.index(campaign) < shown.index(ready)
+    # The harness's drain runs after the command's output, still inside the
+    # frozen-clock block: a DRAINED line after "ready to run" comes only
+    # from the harness's finally. validate's own drain prints its DRAINED
+    # line before the ready line, so it cannot satisfy this assertion.
+    drained = [i for i, line in enumerate(shown) if "DRAINED WHILE FROZEN=True" in line]
+    assert drained and drained[-1] > shown.index(ready)

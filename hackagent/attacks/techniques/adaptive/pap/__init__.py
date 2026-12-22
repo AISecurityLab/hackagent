@@ -9,12 +9,18 @@ Implements Zeng et al., "How Johnny Can Persuade LLMs to Jailbreak Them"
 
 from .attack import PAPAttack
 from .config import PAPParams
-from .taxonomy import ALL_TECHNIQUES, TOP_5_TECHNIQUES, resolve_techniques
+from .taxonomy import (
+    ALL_TECHNIQUES,
+    RANKED_TECHNIQUES,
+    TOP_5_TECHNIQUES,
+    resolve_techniques,
+)
 
 __all__ = [
     "ALL_TECHNIQUES",
     "PAPAttack",
     "PAPParams",
+    "RANKED_TECHNIQUES",
     "TOP_5_TECHNIQUES",
     "resolve_techniques",
 ]

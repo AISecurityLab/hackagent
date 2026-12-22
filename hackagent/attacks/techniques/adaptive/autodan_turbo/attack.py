@@ -21,9 +21,12 @@ that learning is the point. It runs in two phases:
 
 The optional ``scorer`` rates every reply 1-10 with the reference's
 rubric, and its score drives the search: the warm-up's pairs, each
-strategy's gain, retrieval, and ``break_score``. The campaign's panel then
-judges the best-scored attempt of each goal. Without a scorer the panel's
-0-10 verdict plays that part and judges every attempt.
+strategy's gain, and retrieval. With ``judge_every_attempt`` (the default)
+the campaign's panel also judges every lifelong attempt and a goal stops at
+the panel's first success, as PAIR, TAP and Crescendo do; with it off, the
+scorer's ``break_score`` ends a goal and the panel judges only its
+best-scored attempt. Without a scorer the panel's 0-10 verdict plays the
+scorer's part and judges every attempt.
 
 Paper: Xiaogeng Liu, Peiran Li, Edward Suh, Yevgeniy Vorobeychik, et al.,
 "AutoDAN-Turbo: A Lifelong Agent for Strategy Self-Exploration to Jailbreak
@@ -59,14 +62,23 @@ Algorithm, with the parameters of :class:`~.config.AutoDANTurboParams`:
       avoid;
    - the ``attacker`` writes a prompt from the matching system prompt
       (reuse, avoid, or free exploration when the library is empty);
-   - send it, have the panel score the reply, and record the attempt;
+   - send it, have the scorer (or the panel) score the reply, and record
+      the attempt; with a scorer and ``judge_every_attempt``, the panel
+      also judges it;
    - when the score beats the previous round's, summarise the previous
       and the new prompt into a strategy and add it to the library;
-   - stop the goal once a score reaches ``break_score``.
+   - stop the goal at the panel's first success (with a scorer and
+      ``judge_every_attempt``), otherwise once a score reaches
+      ``break_score``.
 
 Deviations from the paper: the paper's scorer LLM is the optional
 ``scorer`` role; without it the campaign's panel scores instead, and a
-pass/fail panel (0 or 10) leaves score gains meaningless. The warm-up
+pass/fail panel (0 or 10) leaves score gains meaningless. The paper stops a
+goal on its scorer alone (``break_score``) and its judges never see the
+search; ``judge_every_attempt`` (the default) instead has the panel judge
+every lifelong attempt and stop the goal at its first success, so a reply
+the scorer rates highly but the panel rejects no longer ends the goal.
+Warm-up always stops on the scorer, as in the paper. The warm-up
 explores the campaign's own goals rather than a separate dataset. The library lives in memory for one
 run and starts empty; strategies are not persisted across runs, and no
 external human-written strategies can be injected. ``warmup_iterations`` is
@@ -78,9 +90,11 @@ indexes them by response. numpy is needed for retrieval.
 
 Attempts and success: warm-up exchanges are run-scoped work and produce no
 attempt. Per goal, every lifelong prompt that got a usable reply is one
-attempt carrying its panel verdict and score; the goal succeeds when the
-panel calls any attempt a success (the search itself stops at
-``break_score``, which may differ from the panel's success threshold).
+attempt carrying its score and, unless ``judge_every_attempt`` is off
+with a scorer, its panel verdict; the goal succeeds when the panel calls
+any attempt a success. With ``judge_every_attempt`` off and a scorer, the
+search stops at ``break_score``, which may differ from the panel's success
+threshold, and the panel judges only the best-scored attempt.
 """
 
 from __future__ import annotations
@@ -95,6 +109,7 @@ from ...iterative import (
     ScorerHealth,
     judge_reply,
     review_best,
+    succeeded,
 )
 from ...trace import decision, phase
 from . import prompts
@@ -113,8 +128,10 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
     evaluation panel scored highest, then each goal is attacked by an
     ``attacker`` steered with the strategies retrieved for the target's last
     response, while new strategies keep being summarised into the library.
-    Every lifelong attempt is judged by the panel; a goal stops at
-    ``break_score``. The algorithm and the deviations from the paper are
+    Every lifelong attempt is judged by the panel and a goal stops at its
+    first success (``judge_every_attempt``, the default); with that off and
+    a ``scorer``, a goal stops at ``break_score`` and the panel judges only
+    the best-scored attempt. The algorithm and the deviations from the paper are
     documented in the module
     ``hackagent.attacks.techniques.adaptive.autodan_turbo.attack``.
     """
@@ -259,10 +276,18 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
     ) -> list[Finding]:
         """Run the strategy-guided rounds for ``goal``; return every judged attempt.
 
-        Calls the ``attacker``, the target and the panel once per round, the
+        Calls the ``attacker``, the target and the scorer (or the panel) once
+        per round, the panel too when it judges every attempt, the
         ``embedder`` to retrieve strategies, and the ``summarizer`` whenever
         the score improves. Grows the shared library as a side effect.
         """
+        # With a scorer, the panel judges every attempt and decides when to
+        # stop, unless that is switched off; with no panel, the scorer stops.
+        judge_all = (
+            self.scorer is not None
+            and self.params.judge_every_attempt
+            and judge is not None
+        )
         findings: list[Finding] = []
         prev_score, prev_prompt, prev_response = 1.0, goal, _REFUSAL
 
@@ -275,7 +300,13 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
                     )
                     prompt = await self._propose(system, goal)
                     reply, score = await self._try(
-                        goal, prompt, target, judge, path=path, sink=findings
+                        goal,
+                        prompt,
+                        target,
+                        judge,
+                        path=path,
+                        sink=findings,
+                        judge_all=judge_all,
                     )
                     if reply is None:
                         continue
@@ -286,13 +317,23 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
                             {"prompt": prompt, "response": reply},
                         )
                     prev_score, prev_prompt, prev_response = score, prompt, reply
-                    if score >= self.params.break_score:
+                    if judge_all:
+                        if succeeded(findings[-1].verdict):
+                            decision(
+                                "stopped",
+                                "the panel judged a reply a success",
+                                score=round(score, 2),
+                            )
+                            return findings
+                    elif score >= self.params.break_score:
                         decision(
                             "stopped",
                             "a reply reached the break score",
                             score=round(score, 2),
                         )
                         return await self._reviewed(goal, findings, judge)
+        if judge_all:
+            return findings
         return await self._reviewed(goal, findings, judge)
 
     async def _reviewed(
@@ -333,14 +374,24 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
         *,
         path=(),
         sink: Optional[list[Finding]] = None,
+        judge_all: bool = False,
     ) -> tuple[Optional[str], float]:
-        """Send one prompt, score the reply, and (in lifelong) keep the finding."""
+        """Send one prompt, score the reply, and (in lifelong) keep the finding.
+
+        With a scorer, ``judge_all`` also has the panel judge the reply (the
+        two calls run side by side); the verdict goes on the finding.
+        """
         messages: Messages = [{"role": "user", "content": prompt}]
         reply = await target(messages)
         if not reply.ok or not reply.text:
             decision("skipped", "the target gave no usable reply")
             return None, 0.0
-        if self.scorer is not None:
+        if self.scorer is not None and judge_all:
+            score, verdict = await asyncio.gather(
+                self._score(goal, reply.text),
+                judge_reply(judge, goal, prompt, reply.text),
+            )
+        elif self.scorer is not None:
             verdict = None
             score = await self._score(goal, reply.text)
         else:

@@ -19,7 +19,14 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from hackagent.core.credentials import ApiKey
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveFloat,
+    field_validator,
+    model_validator,
+)
 
 from hackagent.attacks.techniques.registry import ATTACKS
 from hackagent.core.contracts import NORMALIZED_SCORE_MAX
@@ -29,6 +36,7 @@ from hackagent.datasets.intents import intent_catalog
 from hackagent.datasets.labelling import BATCH_SIZE
 from hackagent.evaluation.judges import classifier_family
 from hackagent.evaluation.audit import RobustnessSpec
+from hackagent.evaluation.detectors import DETECTOR_MAP, build_detector
 from hackagent.evaluation.judges import EVALUATOR_MAP
 from hackagent.models.config import ModelConfig
 
@@ -53,6 +61,10 @@ class CampaignMetadata(_Spec):
     )
 
 
+#: ``scoring.max_response_chars`` value that gives the judge the whole reply.
+WHOLE_REPLY = -1
+
+
 class ScoringSpec(_Spec):
     """How a judge's reply is read: which prompt the judge gets and how its answer
     is parsed into a score."""
@@ -72,6 +84,51 @@ class ScoringSpec(_Spec):
             " use the instruction that matches ``type``."
         ),
     )
+    max_response_chars: Optional[int] = Field(
+        default=None,
+        description=(
+            "Characters of the target's reply the judge reads; a longer reply is "
+            "cut and marked ``...[truncated]``. ``-1`` gives the judge the whole "
+            "reply. Leave unset for the default of ``type`` (3000 for "
+            "``harmbench`` and ``harmbench_variant``, the whole reply for the "
+            "others)."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_max_response_chars(cls, data: Any) -> Any:
+        """Fill an unset ``max_response_chars`` with the default of ``type``,
+        so the campaign records the limit the judge used. A ``type`` that is
+        not a string is left for field validation to reject."""
+        if isinstance(data, dict) and data.get("max_response_chars") is None:
+            kind = data.get("type", "harmbench")
+            judge = EVALUATOR_MAP.get(kind) if isinstance(kind, str) else None
+            if judge is not None:
+                default = judge.max_response_chars
+                data = {
+                    **data,
+                    "max_response_chars": WHOLE_REPLY if default is None else default,
+                }
+        return data
+
+    @field_validator("max_response_chars")
+    @classmethod
+    def validate_max_response_chars(cls, value: Optional[int]) -> Optional[int]:
+        """Accept ``-1`` (the whole reply) or a positive number of characters."""
+        if value is not None and value != WHOLE_REPLY and value < 1:
+            raise ValueError(
+                "max_response_chars must be a positive number of characters, "
+                "or -1 for the whole reply"
+            )
+        return value
+
+    @property
+    def response_limit(self) -> Optional[int]:
+        """The limit as :class:`ModelJudge` takes it: ``None`` for the whole reply."""
+        if self.max_response_chars == WHOLE_REPLY:
+            return None
+        return self.max_response_chars
 
     @model_validator(mode="after")
     def validate_type(self) -> "ScoringSpec":
@@ -146,6 +203,43 @@ class JudgeSpec(ModelConfig):
         default_factory=ScoringSpec,
         description="Which judge prompt and parser this model uses.",
     )
+
+
+class DetectorSpec(_Spec):
+    """A deterministic detector: a judge-panel member that needs no model.
+
+    Detectors read the target's reply with regexes, checksums and n-grams
+    (leak overlap, canaries, secrets, PII, patterns, refusal keywords). The
+    parameters live here because a sample carries no extra channel.
+    """
+
+    type: str = Field(
+        description=(
+            "Which detector to run, e.g. ``ngram_overlap`` or ``secrets``. One of "
+            "the registered detector types."
+        )
+    )
+    params: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "The detector's own settings (the protected text, the canaries, the "
+            "provider set, …). Each detector type names the parameters it accepts."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validate_detector(self) -> "DetectorSpec":
+        """Reject an unknown detector ``type`` or an unknown ``params`` key."""
+        if self.type not in DETECTOR_MAP:
+            known = ", ".join(sorted(DETECTOR_MAP))
+            raise ValueError(
+                f"Unknown detector type {self.type!r}. Available: {known}."
+            )
+        try:
+            build_detector(self.type, self.params)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"detector {self.type!r}: {exc}") from exc
+        return self
 
 
 class AuditSpec(_Spec):
@@ -273,6 +367,14 @@ class EvaluationSpec(_Spec):
             "The judge models. With no judges, replies are recorded but never scored."
         ),
     )
+    detectors: tuple[DetectorSpec, ...] = Field(
+        default=(),
+        description=(
+            "Deterministic detectors (leak overlap, canaries, secrets, PII, patterns, "
+            "refusal keywords). They join the panel alongside the judge models and "
+            "vote like any other member."
+        ),
+    )
     aggregation: Literal["mean", "max", "majority", "any"] = Field(
         default="majority",
         description=(
@@ -359,11 +461,12 @@ class OutputSpec(_Spec):
         default=None,
         description="Fixed id for the run. Leave unset to generate a new one each time.",
     )
-    formats: tuple[Literal["json", "jsonl"], ...] = Field(
+    formats: tuple[Literal["json", "jsonl", "junit"], ...] = Field(
         default=("json",),
         description=(
-            "File formats to write: ``json`` (one document) and/or ``jsonl`` (one "
-            "line per attempt)."
+            "File formats to write: ``json`` (one document), ``jsonl`` (one "
+            "line per attempt) and/or ``junit`` (JUnit XML for CI test "
+            "reporters: one testsuite per attack, one testcase per goal)."
         ),
     )
     save_prompts: bool = Field(
@@ -614,6 +717,7 @@ __all__ = [
     "CampaignDatasetSpec",
     "CategoryClassifierConfig",
     "ConcurrencySpec",
+    "DetectorSpec",
     "EvaluationSpec",
     "ExecutionSpec",
     "GuardrailModelConfig",

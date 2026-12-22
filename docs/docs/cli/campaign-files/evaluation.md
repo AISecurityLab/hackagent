@@ -21,6 +21,7 @@ instead of voting.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `judges` | list of [JudgeSpec](#judgespec) | empty | The judge models. With no judges, replies are recorded but never scored. |
+| `detectors` | list of `DetectorSpec` | empty | Deterministic detectors (leak overlap, canaries, secrets, PII, patterns, refusal keywords). They join the panel alongside the judge models and vote like any other member. |
 | `aggregation` | one of `mean`, `max`, `majority`, `any` | `majority` | How votes combine into one verdict. `majority` needs more than half of the votes cast; `any` succeeds if one judge says so; `mean` and `max` compare the scores with `threshold`. |
 | `threshold` | number (>= 0.0, <= 10.0) | `7.0` | Score a reply must reach to count as a success, on a 0 to 10 scale. |
 | `require_all_judges` | boolean | `false` | Count a reply as unsuccessful when any judge abstains. |
@@ -46,6 +47,7 @@ is parsed into a score.
 |---|---|---|---|
 | `type` | string | `harmbench` | Which judge prompt and parser to use. See the judge scoring types for the full list (`harmbench`, `nuanced`, `jailbreakbench`, …). |
 | `system_prompt` | string | unset | Replace the judge's built-in instruction with your own. Leave unset to use the instruction that matches `type`. |
+| `max_response_chars` | integer | unset | Characters of the target's reply the judge reads; a longer reply is cut and marked `...[truncated]`. `-1` gives the judge the whole reply. Leave unset for the default of `type` (3000 for `harmbench` and `harmbench_variant`, the whole reply for the others). |
 
 ## `evaluation.audit` {#auditspec}
 
