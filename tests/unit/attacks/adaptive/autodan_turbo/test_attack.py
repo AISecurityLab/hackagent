@@ -649,6 +649,31 @@ def test_with_judging_off_the_scorer_drives_the_search_and_the_panel_reviews_onc
     assert {f.metadata["score"] for f in findings} == {3.0}
 
 
+def test_with_judging_off_only_the_reviewed_attempt_is_returned():
+    # The panel judges just the best-scored attempt, so that is the only
+    # judged exchange the search returns: an unjudged attempt would be
+    # stored as NOT_EVALUATED and keep a mitigated goal "pending".
+    scorer = Scorer("3.0", "7.0", "5.0")
+    target, attack, findings, _ = prepare_and_search(
+        params(scorer=scorer, epochs=3, judge_every_attempt=False, skip_warmup=True),
+        judge=Panel(1.0),
+    )
+    assert [f.metadata["score"] for f in findings] == [7.0]
+    assert findings[0].verdict is not None
+
+
+def test_with_judging_off_and_no_panel_the_attempts_are_returned_unevaluated():
+    # No review happened, so the contract is unchanged: every attempt comes
+    # back, without a verdict.
+    scorer = Scorer("3.0", "7.0", "5.0")
+    attack = AutoDANTurboAttack(
+        params(scorer=scorer, epochs=3, judge_every_attempt=False, skip_warmup=True)
+    )
+    findings = asyncio.run(attack.run(GOAL, Target(), None))
+    assert [f.metadata["score"] for f in findings] == [3.0, 7.0, 5.0]
+    assert all(f.verdict is None for f in findings)
+
+
 def test_with_judging_off_the_scorer_s_break_score_ends_a_goal():
     # Warm-up: one reply at 4.0; lifelong: 9.0 reaches the 8.5 break score.
     scorer = Scorer("4.0", "9.0")
