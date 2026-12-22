@@ -224,6 +224,16 @@ class TestCoerceValue(unittest.TestCase):
         self.assertIsNone(value)
         self.assertIn("invalid choice", warning)
 
+    def test_null_value_is_dropped_with_warning(self):
+        value, warning = _coerce_value(self._field("string"), None)
+        self.assertIsNone(value)
+        self.assertIn("null", warning)
+
+    def test_null_boolean_is_dropped(self):
+        value, warning = _coerce_value(self._field("boolean"), None)
+        self.assertIsNone(value)
+        self.assertIn("null", warning)
+
     def test_valid_choice_passes(self):
         field = self._field("choice", choices=[("Easy", "easy")])
         value, warning = _coerce_value(field, "easy")
