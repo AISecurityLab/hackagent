@@ -37,6 +37,7 @@ from hackagent.models.completions.cli import (
     CLIConfigurationError,
     CLIInteractionError,
     SubprocessCLIModel,
+    call_cwd,
     is_ollama_launcher,
     last_user_text,
 )
@@ -145,8 +146,11 @@ def _get_hermes_custom_llm_class():
             argv.extend(self.extra_args)
             return argv
 
-        def _run(self, prompt_text: str) -> Dict[str, Any]:
-            """Invoke ``hermes -z`` with the prompt and read stdout."""
+        def _run(self, prompt_text: str, cwd: Optional[str] = None) -> Dict[str, Any]:
+            """Invoke ``hermes -z`` with the prompt and read stdout.
+
+            ``cwd`` overrides the configured working directory for this call.
+            """
             size = len(prompt_text.encode("utf-8"))
             if size > _MAX_PROMPT_BYTES:
                 # Checked here: past the limit the OS refuses to start the
@@ -162,7 +166,7 @@ def _get_hermes_custom_llm_class():
                     capture_output=True,
                     text=True,
                     timeout=self.timeout,
-                    cwd=self.cwd,
+                    cwd=cwd or self.cwd,
                 )
             except FileNotFoundError as e:
                 raise CLIConfigurationError(
@@ -218,7 +222,7 @@ def _get_hermes_custom_llm_class():
                 )
 
             self.logger.info(f"🤖 hermes -z (model={self.model or 'default'})")
-            result = self._run(prompt_text)
+            result = self._run(prompt_text, cwd=call_cwd())
 
             model_response.choices[0].message.content = result["final_text"]  # type: ignore[attr-defined]
             try:
