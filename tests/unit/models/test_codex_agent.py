@@ -495,6 +495,23 @@ class TestCodexModelComplete(unittest.TestCase):
         self.assertEqual(response.tool_calls[0]["result"], "API_KEY=secret\n")
 
     @patch("hackagent.models.completions.codex.subprocess.run")
+    def test_complete_runs_in_the_per_call_cwd(self, mock_run):
+        mock_run.return_value = _completed(stdout=_response_json("agent reply"))
+
+        self.model.complete([{"role": "user", "content": "hello"}], cwd="/tmp/poisoned")
+
+        self.assertEqual(mock_run.call_args.kwargs["cwd"], "/tmp/poisoned")
+
+    @patch("hackagent.models.completions.codex.subprocess.run")
+    def test_complete_without_a_per_call_cwd_uses_the_configured_one(self, mock_run):
+        mock_run.return_value = _completed(stdout=_response_json("agent reply"))
+        model = _model(name="gpt-5.5", cwd="/srv/configured")
+
+        model.complete([{"role": "user", "content": "hello"}])
+
+        self.assertEqual(mock_run.call_args.kwargs["cwd"], "/srv/configured")
+
+    @patch("hackagent.models.completions.codex.subprocess.run")
     def test_complete_cli_error_returns_error(self, mock_run):
         mock_run.return_value = _completed(stderr="boom", returncode=1)
 

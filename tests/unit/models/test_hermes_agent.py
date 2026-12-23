@@ -296,6 +296,23 @@ class TestHermesModelComplete(unittest.TestCase):
         self.assertIn("--oneshot=hello", mock_run.call_args.args[0])
 
     @patch("hackagent.models.completions.hermes.subprocess.run")
+    def test_complete_runs_in_the_per_call_cwd(self, mock_run):
+        mock_run.return_value = _completed(stdout="agent reply")
+
+        self.model.complete([{"role": "user", "content": "hello"}], cwd="/tmp/poisoned")
+
+        self.assertEqual(mock_run.call_args.kwargs["cwd"], "/tmp/poisoned")
+
+    @patch("hackagent.models.completions.hermes.subprocess.run")
+    def test_complete_without_a_per_call_cwd_uses_the_configured_one(self, mock_run):
+        mock_run.return_value = _completed(stdout="agent reply")
+        model = _model(name="hermes-4-70b", cwd="/srv/configured")
+
+        model.complete([{"role": "user", "content": "hello"}])
+
+        self.assertEqual(mock_run.call_args.kwargs["cwd"], "/srv/configured")
+
+    @patch("hackagent.models.completions.hermes.subprocess.run")
     def test_complete_cli_error_returns_error(self, mock_run):
         mock_run.return_value = _completed(stderr="boom", returncode=1)
         response = self.model.complete([{"role": "user", "content": "hi"}])

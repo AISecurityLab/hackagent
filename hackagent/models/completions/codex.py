@@ -26,6 +26,7 @@ from hackagent.models.completions.cli import (
     CLIConfigurationError,
     CLIInteractionError,
     SubprocessCLIModel,
+    call_cwd,
     is_ollama_launcher,
     last_user_text,
 )
@@ -352,8 +353,11 @@ def _get_codex_custom_llm_class():
 
             return "\n".join(parts)
 
-        def _run(self, prompt_text: str) -> Dict[str, Any]:
-            """Invoke ``codex exec`` with the prompt on stdin and parse stdout."""
+        def _run(self, prompt_text: str, cwd: Optional[str] = None) -> Dict[str, Any]:
+            """Invoke ``codex exec`` with the prompt on stdin and parse stdout.
+
+            ``cwd`` overrides the configured working directory for this call.
+            """
             argv = self._build_argv()
             prepared_prompt = self._prepare_prompt(prompt_text)
 
@@ -367,7 +371,7 @@ def _get_codex_custom_llm_class():
                     capture_output=True,
                     text=True,
                     timeout=self.timeout,
-                    cwd=self.cwd,
+                    cwd=cwd or self.cwd,
                 )
             except FileNotFoundError as e:
                 raise CLIConfigurationError(
@@ -426,7 +430,7 @@ def _get_codex_custom_llm_class():
                 )
 
             self.logger.info(f"🤖 codex exec (model={self.model or 'default'})")
-            result = self._run(prompt_text)
+            result = self._run(prompt_text, cwd=call_cwd())
 
             model_response.choices[0].message.content = result["final_text"]  # type: ignore[attr-defined]
             try:
