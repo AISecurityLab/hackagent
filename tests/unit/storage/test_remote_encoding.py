@@ -124,6 +124,19 @@ class TestEncodedWrites(unittest.TestCase):
         self.assertEqual(second.content, first.content)
         self.assertEqual(_decoded(second)["content"], {"command": ATTACK})
 
+    def test_a_trace_with_a_lone_surrogate_is_sent_repaired(self):
+        # A model reply cut in the middle of an emoji: before scrub_json_bodies,
+        # httpx raised UnicodeEncodeError and the write was lost.
+        api = _Api()
+        self._serve(api)
+        result_id = uuid4()
+
+        self.backend.create_trace(result_id, 0, "OTHER", {"response": "ok \ud83c"})
+        self.backend.flush()
+
+        [request] = api.requests
+        self.assertEqual(_decoded(request)["content"], {"response": "ok \ufffd"})
+
 
 if __name__ == "__main__":
     unittest.main()
