@@ -13,11 +13,18 @@ reads the JSON underneath. Responses are not encoded.
 
 Only JSON bodies are encoded: a read, an empty body, a form or an upload goes
 out as it is.
+
+Before any of that, a JSON body must be valid UTF-8. Model replies can carry
+lone UTF-16 surrogates (half of an emoji a model cut off), which a Python
+string holds but UTF-8 cannot encode, so httpx would raise while building the
+request and the write would be lost. :func:`scrub_json_bodies` repairs such
+text first (see :func:`scrub_surrogates`).
 """
 
 from __future__ import annotations
 
 import base64
+from typing import Any, TypeVar
 
 import httpx
 
@@ -25,6 +32,53 @@ import httpx
 MEDIA_TYPE = "application/vnd.hackagent.b64+json"
 
 _JSON = "application/json"
+
+
+def _repair(text: str) -> str:
+    """``text`` as valid UTF-8: a surrogate pair split into two code points is
+    joined into its character, and a lone surrogate becomes U+FFFD."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return text
+
+
+def scrub_surrogates(value: Any) -> Any:
+    """``value`` with every string in it, keys included, made valid UTF-8
+    (see :func:`_repair`). Containers are rebuilt only where a string had to
+    change; anything else is returned as it is."""
+    if isinstance(value, str):
+        return _repair(value)
+    if isinstance(value, dict):
+        items = [(scrub_surrogates(k), scrub_surrogates(v)) for k, v in value.items()]
+        if all(k is k0 and v is v0 for (k, v), (k0, v0) in zip(items, value.items())):
+            return value
+        return dict(items)
+    if isinstance(value, (list, tuple)):
+        scrubbed = [scrub_surrogates(item) for item in value]
+        if all(new is old for new, old in zip(scrubbed, value)):
+            return value
+        return type(value)(scrubbed) if isinstance(value, tuple) else scrubbed
+    return value
+
+
+ClientT = TypeVar("ClientT", httpx.Client, httpx.AsyncClient)
+
+
+def scrub_json_bodies(client: ClientT) -> ClientT:
+    """Make every JSON body ``client`` builds valid UTF-8 (see
+    :func:`scrub_surrogates`) before httpx encodes it. ``build_request`` is
+    synchronous on both httpx clients, so one wrapper serves both."""
+    build_request = client.build_request
+
+    def build(*args: Any, **kwargs: Any) -> httpx.Request:
+        if kwargs.get("json") is not None:
+            kwargs["json"] = scrub_surrogates(kwargs["json"])
+        return build_request(*args, **kwargs)
+
+    client.build_request = build  # type: ignore[method-assign]
+    return client
 
 
 def _encodes(request: httpx.Request) -> bool:
