@@ -6,6 +6,7 @@ carry lone UTF-16 surrogates, which UTF-8 cannot encode, and a JSON body
 holding one must still be sent instead of failing in httpx."""
 
 import asyncio
+import collections
 import json
 import unittest
 
@@ -14,12 +15,12 @@ import httpx
 from hackagent.storage._http.encoding import scrub_json_bodies, scrub_surrogates
 
 LONE = "cut off \ud83c here"
-SPLIT_PAIR = "party 🎉"
+SPLIT_PAIR = "party \ud83c\udf89"
 
 
 class TestScrubSurrogates(unittest.TestCase):
     def test_a_lone_surrogate_becomes_the_replacement_character(self):
-        self.assertEqual(scrub_surrogates(LONE), "cut off � here")
+        self.assertEqual(scrub_surrogates(LONE), "cut off \ufffd here")
 
     def test_a_split_pair_is_joined_into_its_character(self):
         self.assertEqual(scrub_surrogates(SPLIT_PAIR), "party \U0001f389")
@@ -36,12 +37,19 @@ class TestScrubSurrogates(unittest.TestCase):
         self.assertEqual(
             scrubbed,
             {
-                "k�": ["cut off � here", ("ok", "party \U0001f389")],
+                "k\ufffd": ["cut off \ufffd here", ["ok", "party \U0001f389"]],
                 "n": 3,
                 "none": None,
             },
         )
         json.dumps(scrubbed).encode("utf-8")
+
+    def test_a_changed_namedtuple_comes_back_as_a_list(self):
+        Pair = collections.namedtuple("Pair", "a b")
+
+        self.assertEqual(
+            scrub_surrogates(Pair("ok", LONE)), ["ok", "cut off \ufffd here"]
+        )
 
     def test_a_clean_container_is_not_copied(self):
         value = {"a": ["b", {"c": 1}], "d": ("e",)}
@@ -66,7 +74,7 @@ class TestScrubJsonBodies(unittest.TestCase):
         ) as client:
             response = client.post("https://api.example.com/x", json={"text": LONE})
 
-        self.assertEqual(json.loads(response.content), {"text": "cut off � here"})
+        self.assertEqual(json.loads(response.content), {"text": "cut off \ufffd here"})
 
     def test_the_async_client_sends_it_repaired(self):
         async def send():
@@ -79,7 +87,7 @@ class TestScrubJsonBodies(unittest.TestCase):
 
         response = asyncio.run(send())
 
-        self.assertEqual(json.loads(response.content), {"text": "cut off � here"})
+        self.assertEqual(json.loads(response.content), {"text": "cut off \ufffd here"})
 
     def test_a_request_without_json_is_untouched(self):
         with scrub_json_bodies(

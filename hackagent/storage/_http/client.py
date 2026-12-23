@@ -89,6 +89,8 @@ class Client(BaseModel):
         """Manually set the underlying httpx.Client
 
         **NOTE**: This will override any other settings on the client, including cookies, headers, and timeout.
+        The client is used as it is: its JSON bodies are not repaired by
+        :func:`~hackagent.storage._http.encoding.scrub_json_bodies`; call it on the client first if they may hold model text.
         """
         self._client = client
         return self
@@ -121,6 +123,8 @@ class Client(BaseModel):
         """Manually the underlying httpx.AsyncClient
 
         **NOTE**: This will override any other settings on the client, including cookies, headers, and timeout.
+        The client is used as it is: its JSON bodies are not repaired by
+        :func:`~hackagent.storage._http.encoding.scrub_json_bodies`; call it on the client first if they may hold model text.
         """
         self._async_client = async_client
         return self
@@ -247,6 +251,8 @@ class AuthenticatedClient(BaseModel):
         """Manually set the underlying httpx.Client
 
         **NOTE**: This will override any other settings on the client, including cookies, headers, and timeout.
+        The client is used as it is: its JSON bodies are not repaired by
+        :func:`~hackagent.storage._http.encoding.scrub_json_bodies`; call it on the client first if they may hold model text.
         """
         self._client = client
         return self
@@ -288,6 +294,8 @@ class AuthenticatedClient(BaseModel):
         """Manually the underlying httpx.AsyncClient
 
         **NOTE**: This will override any other settings on the client, including cookies, headers, and timeout.
+        The client is used as it is: its JSON bodies are not repaired by
+        :func:`~hackagent.storage._http.encoding.scrub_json_bodies`; call it on the client first if they may hold model text.
         """
         self._async_client = async_client
         return self

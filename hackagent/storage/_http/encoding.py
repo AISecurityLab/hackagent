@@ -47,7 +47,7 @@ def _repair(text: str) -> str:
 def scrub_surrogates(value: Any) -> Any:
     """``value`` with every string in it, keys included, made valid UTF-8
     (see :func:`_repair`). Containers are rebuilt only where a string had to
-    change; anything else is returned as it is."""
+    change (a tuple as a list); anything else is returned as it is."""
     if isinstance(value, str):
         return _repair(value)
     if isinstance(value, dict):
@@ -59,7 +59,9 @@ def scrub_surrogates(value: Any) -> Any:
         scrubbed = [scrub_surrogates(item) for item in value]
         if all(new is old for new, old in zip(scrubbed, value)):
             return value
-        return type(value)(scrubbed) if isinstance(value, tuple) else scrubbed
+        # A changed tuple comes back as a list: JSON writes both as an array,
+        # and a namedtuple cannot be rebuilt from one positional sequence.
+        return scrubbed
     return value
 
 
