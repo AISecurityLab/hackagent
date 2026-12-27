@@ -163,6 +163,14 @@ class TestPlanAttack(unittest.TestCase):
         with self.assertRaises(PlannerError):
             self._plan_with(content)
 
+    def test_non_object_parameters_raise(self):
+        for parameters in ("epochs: 4", [4], 4):
+            content = json.dumps(
+                {"attack_type": "crescendo", "goals": ["g"], "parameters": parameters}
+            )
+            with self.assertRaises(PlannerError):
+                self._plan_with(content)
+
     def test_supplied_goals_are_used_when_model_omits(self):
         content = json.dumps(
             {
