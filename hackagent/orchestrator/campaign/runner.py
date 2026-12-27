@@ -752,13 +752,18 @@ class _AttackRunner:
                 _count(len(goals), "goal"),
                 run_id[:8],
             )
-            run_trace = await self._prepare(attack, goals, run_id)
-            await asyncio.wait_for(
-                _all_or_none(
+
+            async def prepare_and_attack() -> None:
+                nonlocal run_trace
+                run_trace = await self._prepare(attack, goals, run_id)
+                await _all_or_none(
                     self._run_goal(attack, goal, tracker, attempts, run_id)
                     for goal in goals
-                ),
-                timeout=self.execution.per_attack_timeout,
+                )
+
+            # The timeout covers the attack's setup as well as its goals.
+            await asyncio.wait_for(
+                prepare_and_attack(), timeout=self.execution.per_attack_timeout
             )
             await self._in_store_thread(tracker.complete)
         except CampaignCancelled:
