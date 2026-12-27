@@ -45,20 +45,28 @@ MAX_GOALS, MAX_REPLY_LINES = 40, 6
 Counts = tuple[int, int, int]
 
 
+def all_pages(fetch, **kwargs) -> list:
+    """Every item of a paginated client call."""
+    items: list = []
+    page = 1
+    while True:
+        chunk = fetch(page=page, page_size=500, **kwargs)
+        items.extend(chunk.items)
+        if not chunk.items or len(items) >= chunk.total:
+            return items
+        page += 1
+
+
 def read_outline(session: Any) -> dict[str, Any]:
     """The outline of a store: its campaigns and attack runs, and the names
     of its attacks and agents. Each attack run's results are read on their
     own (:func:`read_results`), being the slow part."""
-    campaigns = list(session.campaign_runs(page=1, page_size=200).items)
-    runs = list(session.runs(page=1, page_size=200).items)
+    campaigns = all_pages(session.campaign_runs)
+    runs = all_pages(session.runs)
     attacks = {
-        str(attack.id): str(attack.type)
-        for attack in session.attacks(page=1, page_size=500).items
+        str(attack.id): str(attack.type) for attack in all_pages(session.attacks)
     }
-    agents = {
-        str(agent.id): agent.name
-        for agent in session.agents(page=1, page_size=500).items
-    }
+    agents = {str(agent.id): agent.name for agent in all_pages(session.agents)}
     return {"campaigns": campaigns, "runs": runs, "attacks": attacks, "agents": agents}
 
 

@@ -212,3 +212,25 @@ class TestResultsCommands(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_read_outline_reads_every_page():
+    from types import SimpleNamespace
+
+    from hackagent.interfaces.results import read_outline
+
+    rows = [SimpleNamespace(id=i, type="pair", name="a") for i in range(750)]
+
+    def paged(page, page_size):
+        start = (page - 1) * page_size
+        return SimpleNamespace(items=rows[start : start + page_size], total=len(rows))
+
+    session = SimpleNamespace(
+        campaign_runs=paged, runs=paged, attacks=paged, agents=paged
+    )
+
+    outline = read_outline(session)
+
+    assert [
+        len(outline[key]) for key in ("campaigns", "runs", "attacks", "agents")
+    ] == [750] * 4
