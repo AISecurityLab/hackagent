@@ -134,9 +134,13 @@ def plan_attack(
     if not plan_goals:
         raise PlannerError("Planner returned no goals and none were supplied.")
 
-    clean_flat, warnings = _validate_parameters(
-        schema_fields(attack_type), data.get("parameters") or {}
-    )
+    parameters = data.get("parameters") or {}
+    if not isinstance(parameters, dict):
+        raise PlannerError(
+            f"Planner returned parameters that are not an object: {parameters!r}"
+        )
+
+    clean_flat, warnings = _validate_parameters(schema_fields(attack_type), parameters)
     try:
         confidence = float(data.get("confidence", 0.0))
     except (TypeError, ValueError):
