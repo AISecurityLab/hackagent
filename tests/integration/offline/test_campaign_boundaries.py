@@ -12,6 +12,7 @@ import pytest
 
 from hackagent.orchestrator.campaign import CampaignCancelled
 from hackagent.orchestrator.campaign.preflight import PreflightError
+from hackagent.orchestrator.campaign.runner import _AttackRunner
 from tests.support.campaigns import Reply
 from tests.support.run_events import recorded_lines
 
@@ -228,6 +229,19 @@ async def test_attack_timeout_honors_error_policy_and_rejects_late_results(
     )
     assert len(completion_server.calls("target")) == (2 if continues else 1)
     assert len(completion_server.calls("judge")) == int(continues)
+
+
+async def test_attack_timeout_covers_setup(execution, monkeypatch):
+    async def never_prepared(*args):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(_AttackRunner, "_prepare", never_prepared)
+    execution.values["execution"].update(per_attack_timeout=0.5)
+
+    result = await asyncio.wait_for(execution.run(), timeout=10)
+
+    assert result.attacks[0].error == "TimeoutError"
+    persisted(execution, "FAILED", ["FAILED"], 0)
 
 
 async def test_cancel_stops_subsequent_attacks_and_preserves_completed_work(
