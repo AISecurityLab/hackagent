@@ -626,8 +626,8 @@ class CampaignBuilder(Container):
         tag = row.path[-1]
         found, current = self.draft.get(parent)
         if found and isinstance(current, dict):
-            for key in [key for key in current if key != tag]:
-                self.draft.delete(parent + (key,), keep=len(parent))
+            for stale in [k for k in current if k != tag]:
+                self.draft.delete(parent + (stale,), keep=len(parent))
         node = self._node
         if node is not None:
             self.call_after_refresh(
