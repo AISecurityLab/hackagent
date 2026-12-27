@@ -263,7 +263,7 @@ def _export_junit(session, run_id: str) -> str:
     if campaign is not None:
         runs = [
             run
-            for run in _all_pages(session.runs)
+            for run in said.all_pages(session.runs)
             if str(getattr(run, "campaign_run_id", "") or "") == str(campaign.id)
         ]
         if not runs:
@@ -272,13 +272,13 @@ def _export_junit(session, run_id: str) -> str:
         runs = [session.run(run_id)]
 
     attacks = {
-        str(attack.id): str(attack.type) for attack in _all_pages(session.attacks)
+        str(attack.id): str(attack.type) for attack in said.all_pages(session.attacks)
     }
     suites = []
     for run in sorted(
         runs, key=lambda run: (str(getattr(run, "created_at", "") or ""), str(run.id))
     ):
-        results = _all_pages(session.results, run_id=run.id)
+        results = said.all_pages(session.results, run_id=run.id)
         per_goal: dict[int, list] = {}
         for result in results:
             per_goal.setdefault(result.goal_index, []).append(result)
@@ -316,18 +316,6 @@ def _export_junit(session, run_id: str) -> str:
     # The store holds judge notes as recorded; exports carry them (the TUI's
     # CSV export does the same). Prompts and responses are never exported.
     return junit_xml(suites, save_prompts=True)
-
-
-def _all_pages(fetch, **kwargs) -> list:
-    """Every item of a paginated client call."""
-    items: list = []
-    page = 1
-    while True:
-        chunk = fetch(page=page, page_size=500, **kwargs)
-        items.extend(chunk.items)
-        if not chunk.items or len(items) >= chunk.total:
-            return items
-        page += 1
 
 
 def _first_label(group: list, key: str) -> str:
