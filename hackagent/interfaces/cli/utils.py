@@ -79,7 +79,7 @@ def load_config_file(path: str) -> Dict[str, Any]:
         raise FileNotFoundError(f"Configuration file not found: {path}")
 
     try:
-        with open(config_path) as f:
+        with open(config_path, encoding="utf-8") as f:
             if config_path.suffix.lower() in [".yaml", ".yml"]:
                 try:
                     import yaml
