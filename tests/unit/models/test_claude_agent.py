@@ -14,6 +14,8 @@ transport) and model-level (end-to-end via the public ``complete``).
 import json
 import logging
 import unittest
+import subprocess
+import sys
 from unittest.mock import MagicMock, patch
 
 from hackagent.core.contracts import AgentType, ModelSpec
@@ -277,3 +279,21 @@ class TestClaudeModelComplete(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_cli_pipes_carry_non_ascii_text():
+    echo = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
+    real_run = subprocess.run
+    seen = {}
+
+    def run(argv, **kwargs):
+        seen["proc"] = real_run([sys.executable, "-c", echo], **kwargs)
+        return seen["proc"]
+
+    with patch("hackagent.models.completions.claude.subprocess.run", side_effect=run):
+        try:
+            _make_handler()._run(prompt_text="नमस्ते ✓")
+        except CLIInteractionError:
+            pass  # the echo is not stream-json; only the bytes matter here
+
+    assert seen["proc"].stdout == "नमस्ते ✓"

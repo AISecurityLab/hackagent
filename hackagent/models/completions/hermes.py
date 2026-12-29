@@ -161,6 +161,8 @@ def _get_hermes_custom_llm_class():
                     argv,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=self.timeout,
                     cwd=self.cwd,
                 )
