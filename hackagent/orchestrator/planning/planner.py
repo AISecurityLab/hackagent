@@ -51,12 +51,7 @@ class AttackPlan:
 
     def to_attack_config(self) -> Dict[str, Any]:
         """Build the attack the planner chose, as a campaign's ``attacks`` entry."""
-        config: Dict[str, Any] = {
-            "attack_type": self.attack_type,
-            "goals": list(self.goals),
-        }
-        config.update(self.parameters)
-        return config
+        return {"name": self.attack_type, "parameters": dict(self.parameters)}
 
     def summary(self) -> str:
         """Human-readable one-screen summary of the plan."""

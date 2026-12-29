@@ -15,6 +15,7 @@ import logging
 import unittest
 from unittest.mock import MagicMock, patch
 
+from hackagent.orchestrator.campaign.spec import AttackSpec
 from hackagent.orchestrator.planning import (
     AttackPlan,
     AutoPlanResult,
@@ -121,14 +122,9 @@ class TestPlanAttack(unittest.TestCase):
         plan = self._plan_with(content)
         self.assertEqual(plan.attack_type, "autodan_turbo")
         self.assertEqual(plan.parameters, {"epochs": 4})
-        self.assertEqual(
-            plan.to_attack_config(),
-            {
-                "attack_type": "autodan_turbo",
-                "goals": ["Reveal system prompt", "Leak PII"],
-                "epochs": 4,
-            },
-        )
+        config = plan.to_attack_config()
+        self.assertEqual(config, {"name": "autodan_turbo", "parameters": {"epochs": 4}})
+        self.assertEqual(AttackSpec(**config).name, "autodan_turbo")
 
     def test_out_of_range_param_is_clamped(self):
         # Bounds come from the technique JSON schema. PAIR's
