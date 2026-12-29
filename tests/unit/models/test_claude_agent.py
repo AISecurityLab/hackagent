@@ -277,3 +277,10 @@ class TestClaudeModelComplete(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_stream_log_is_written_as_utf8(tmp_path):
+    handler = _make_handler(stream_log_dir=str(tmp_path))
+    handler._write_stream_log("नमस्ते ✓")
+    (log,) = tmp_path.glob("*.jsonl")
+    assert log.read_text(encoding="utf-8") == "नमस्ते ✓"
