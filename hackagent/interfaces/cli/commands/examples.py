@@ -245,7 +245,7 @@ def _ollama_models_in(campaign_path: Path) -> dict[str, str]:
     from hackagent.orchestrator.campaign.preflight import campaign_models
     from hackagent.orchestrator.campaign.spec import CampaignSpec
 
-    spec = CampaignSpec.model_validate(yaml.safe_load(campaign_path.read_text()))
+    spec = CampaignSpec.model_validate(yaml.safe_load(campaign_path.read_text(encoding="utf-8")))
     found: dict[str, str] = {}
     for where, config in campaign_models(spec):
         if config.connection.type is AgentType.OLLAMA:

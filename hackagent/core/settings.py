@@ -181,7 +181,7 @@ def read_config_file(path: Path) -> Dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             if path.suffix.lower() in (".yaml", ".yml"):
                 import yaml
 
