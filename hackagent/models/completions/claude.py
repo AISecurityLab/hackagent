@@ -296,6 +296,8 @@ def _get_claude_code_custom_llm_class():
                     input=prompt_text,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=self.timeout,
                     cwd=cwd or self.cwd,
                     env=child_env,
