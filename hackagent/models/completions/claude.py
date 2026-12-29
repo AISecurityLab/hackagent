@@ -273,7 +273,7 @@ def _get_claude_code_custom_llm_class():
             try:
                 directory = Path(self.stream_log_dir)
                 directory.mkdir(parents=True, exist_ok=True)
-                (directory / f"{stamp}-{n}.jsonl").write_text(stdout)
+                (directory / f"{stamp}-{n}.jsonl").write_text(stdout, encoding="utf-8")
             except OSError as exc:
                 # Diagnostic only; a full disk must not fail the attack call.
                 self.logger.warning(f"Could not write claude stream log: {exc}")
