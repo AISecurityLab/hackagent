@@ -131,6 +131,58 @@ def test_a_failed_write_stops_the_other_goals_of_its_attack(tmp_path):
     assert failed_run not in written
 
 
+def test_on_error_stop_cancels_the_other_parallel_attacks(tmp_path):
+    """The parallel branch stops when an attack fails and ``on_error`` is stop.
+
+    The first attack to store its result is refused, and the other attack —
+    still waiting on the target — must be cancelled instead of running to
+    completion. A cancelled attack leaves no outcome, the same as one the
+    sequential loop never reaches.
+    """
+    store, refused = _refusing_first_write()
+    target = _Target(delays={"goal one": [0.2, 2.0]})
+    values = campaign(
+        attacks=[{"name": "baseline"}, {"name": "baseline"}],
+        execution={
+            "mode": "parallel",
+            "on_error": "stop",
+            "output": {"directory": str(tmp_path)},
+        },
+    )
+    result = run_campaign(
+        values,
+        build=FakeBuilder({"target": target, "judge": ScriptedModel("yes")}),
+        load=goals("goal one"),
+        store=store,
+    )
+
+    [outcome] = result.attacks
+    assert "refused" in outcome.error
+    assert not result.succeeded
+    assert len(store.runs) == 2
+    assert _statuses(store) == {RunStatus.FAILED.value, RunStatus.CANCELLED.value}
+
+
+def test_on_error_continue_runs_every_parallel_attack_to_the_end(tmp_path):
+    """The default ``on_error`` still lets the other parallel attacks finish."""
+    store, refused = _refusing_first_write()
+    target = _Target(delays={"goal one": [0.2, 0.5]})
+    values = campaign(
+        attacks=[{"name": "baseline"}, {"name": "baseline"}],
+        execution={"mode": "parallel", "output": {"directory": str(tmp_path)}},
+    )
+    result = run_campaign(
+        values,
+        build=FakeBuilder({"target": target, "judge": ScriptedModel("yes")}),
+        load=goals("goal one"),
+        store=store,
+    )
+
+    assert len(result.attacks) == 2
+    assert sum(outcome.error is not None for outcome in result.attacks) == 1
+    assert _statuses(store) == {RunStatus.FAILED.value, RunStatus.COMPLETED.value}
+
+
 def _cancelled_at(said: str, tmp_path):
     """Run two attacks, setting ``cancel`` as a line containing ``said`` is
     logged."""
