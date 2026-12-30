@@ -180,6 +180,8 @@ def _coerce_value(field_spec: Any, value: Any) -> Tuple[Any, Optional[str]]:
     """Coerce one value to a schema field. ``(None, warning)`` drops it."""
     type_name = _type_name(field_spec)
     key = getattr(field_spec, "key", "field")
+    if value is None:
+        return None, f"dropped {key!r} (null value, using default)"
     try:
         if type_name in {"integer", "int"}:
             value = int(value)
