@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 from textual.widgets import Select
+from textual.widgets._select import SelectCurrent
 
 from hackagent.datasets.config import DatasetSpec, InlineSource, PresetSource
 from hackagent.interfaces.cli.config import CLIConfig
@@ -206,6 +207,28 @@ class TestTheTagSurvivesEditing:
                 await _choose(pilot, builder, wanted)
                 source = builder.draft.data["dataset"]["source"]
                 assert source["type"] == wanted, f"tag lost switching to {wanted}"
+
+    @pytest.mark.asyncio
+    async def test_panel_ready_waits_for_the_select_to_show_its_label(self, cli_config):
+        """Textual composes a ``Select`` in stages, and on a slow runner the
+        test used to set ``value`` in the window between the ``SelectCurrent``
+        being mounted and its ``#label`` composed. ``SelectCurrent.update()``
+        then raised ``NoMatches`` on ``#label`` (issue #894). ``panel_ready``
+        must keep the test waiting until the label exists.
+        """
+        app = HackAgentTUI(cli_config)
+        async with app.run_test(size=WIDE) as pilot:
+            builder = await self._dataset_panel(app, pilot)
+            assert panel_ready(builder)
+
+            select = next(
+                row for row in builder.query(FieldRow) if row.field.discriminator
+            ).query_one(".value", Select)
+            # Put the Select in the state the slow runner showed: mounted,
+            # but its SelectCurrent has not composed its #label yet.
+            select.query_one(SelectCurrent).query_one("#label").remove()
+            await pilot.pause()
+            assert not panel_ready(builder)
 
     @pytest.mark.asyncio
     async def test_a_preset_can_be_chosen_after_switching_back(self, cli_config):
