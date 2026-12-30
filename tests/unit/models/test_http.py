@@ -97,6 +97,13 @@ class TestJsonPath(unittest.TestCase):
             with self.assertRaises(HttpTargetError, msg=bad):
                 extract_jsonpath(self.DATA, bad)
 
+    def test_zero_step_slice_raises(self):
+        # A zero step is a configuration error, not a raw ValueError: Python
+        # rejects slice(start, stop, 0) and it would escape the model call.
+        for bad in ("$.items[0:3:0]", "$.items[::0]"):
+            with self.assertRaises(HttpTargetError, msg=bad):
+                extract_jsonpath(self.DATA, bad)
+
 
 class TestTemplateHelpers(unittest.TestCase):
     def test_substitute_is_plain_replacement(self):

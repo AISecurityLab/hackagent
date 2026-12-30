@@ -211,6 +211,12 @@ def _slice(value: Any, expression: str) -> List[Any]:
     while len(bounds) < 3:
         bounds.append(None)
     start, stop, step = bounds
+    if step == 0:
+        # Python rejects slice(start, stop, 0) with a ValueError that would
+        # escape the model call; keep it a configuration error instead.
+        raise HttpTargetError(
+            f"response_path slice step cannot be zero ([{expression}])"
+        )
     return value[slice(start, stop, step)]
 
 
