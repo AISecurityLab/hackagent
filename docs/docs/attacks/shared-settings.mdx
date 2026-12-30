@@ -203,8 +203,9 @@ Three settings stop work before an attack has tried everything:
 - **On time or failure.** `execution.per_attack_timeout` stops an attack that
   runs too long and marks it failed. The clock times the goals only: a
   run-wide preparation, such as AutoDAN-Turbo's warm-up or h4rm3l's program
-  search, runs before it starts. `execution.on_error: stop` skips the
-  remaining attacks after one fails; it has no effect in `mode: parallel`.
+  search, runs before it starts. `execution.on_error: stop` stops after one
+  attack fails: sequential and escalate runs skip the remaining attacks, and a
+  parallel run cancels the ones still going.
 
 ```yaml
 attacks:

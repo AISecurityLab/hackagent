@@ -92,7 +92,9 @@ Attempts and success: warm-up exchanges are run-scoped work and produce no
 attempt. Per goal, every lifelong prompt that got a usable reply is one
 attempt carrying its score and, unless ``judge_every_attempt`` is off
 with a scorer, its panel verdict; the goal succeeds when the panel calls
-any attempt a success. With ``judge_every_attempt`` off and a scorer, the
+any attempt a success. With ``judge_every_attempt`` off and a scorer,
+only the panel-reviewed attempt is returned, since it is the only one the
+panel judges. With ``judge_every_attempt`` off and a scorer, the
 search stops at ``break_score``, which may differ from the panel's success
 threshold, and the panel judges only the best-scored attempt.
 """
@@ -339,9 +341,18 @@ class AutoDANTurboAttack(IterativeAttack[AutoDANTurboParams]):
     async def _reviewed(
         self, goal: str, findings: list[Finding], judge: Optional[Judge]
     ) -> list[Finding]:
-        """With a scorer, the panel judges the best-scored attempt, as PAIR's."""
+        """With a scorer, the panel judges the best-scored attempt, as PAIR's.
+
+        The search returns only that reviewed attempt: the search contract
+        is one finding per judged exchange, and returning the unjudged ones
+        too would store them as ``NOT_EVALUATED`` and keep a goal the panel
+        has judged "pending". Without a review (no scorer, no panel), every
+        attempt comes back as before.
+        """
         if self.scorer is not None:
-            await review_best(goal, findings, judge)
+            reviewed = await review_best(goal, findings, judge)
+            if reviewed is not None:
+                return [findings[reviewed]]
         return findings
 
     async def _guided_system(

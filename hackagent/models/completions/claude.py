@@ -32,6 +32,7 @@ from hackagent.models.completions.cli import (
     CLIInteractionError,
     SubprocessCLIModel,
     call_cwd,
+    is_ollama_launcher,
     last_user_text,
 )
 
@@ -232,7 +233,7 @@ def _get_claude_code_custom_llm_class():
         def _build_argv(self) -> List[str]:
             """Assemble the CLI argv based on whether we use claude natively or via ollama."""
             argv = [self.binary]
-            is_ollama = "ollama" in self.binary.lower()
+            is_ollama = is_ollama_launcher(self.binary)
 
             if is_ollama:
                 # ollama arguments
