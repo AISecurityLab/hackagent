@@ -148,7 +148,9 @@ async def review_best(
     review.
 
     Returns the index of the reviewed finding, or ``None`` when there was no
-    review, so a search that judges one attempt can return only that one.
+    review, so a search that judges one attempt can return only that one. A
+    failed panel call produces no verdict, so it counts as no review too:
+    the attempt keeps its ``None`` verdict and every attempt comes back.
     """
     candidates = [
         index
@@ -163,7 +165,7 @@ async def review_best(
     with at_path(finding.path), phase("panel review", **dict(finding.metadata)):
         verdict = await judge_reply(judge, goal, prompt, finding.response.text)
     findings[best] = replace(finding, verdict=verdict)
-    return best
+    return best if verdict is not None else None
 
 
 class ScorerHealth:
