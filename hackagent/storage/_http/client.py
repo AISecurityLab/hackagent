@@ -7,7 +7,7 @@ from typing import Any, Optional, Union
 import httpx
 from pydantic import BaseModel, ConfigDict, PrivateAttr, field_validator
 
-from hackagent.storage._http.encoding import encode_request_bodies
+from hackagent.storage._http.encoding import encode_request_bodies, scrub_json_bodies
 from hackagent.storage._http.retry import RetryPolicy
 
 
@@ -89,6 +89,8 @@ class Client(BaseModel):
         """Manually set the underlying httpx.Client
 
         **NOTE**: This will override any other settings on the client, including cookies, headers, and timeout.
+        The client is used as it is: its JSON bodies are not repaired by
+        :func:`~hackagent.storage._http.encoding.scrub_json_bodies`; call it on the client first if they may hold model text.
         """
         self._client = client
         return self
@@ -105,6 +107,7 @@ class Client(BaseModel):
                 follow_redirects=self.follow_redirects,
                 **self.httpx_args,
             )
+            scrub_json_bodies(self._client)
         return self._client
 
     def __enter__(self) -> "Client":
@@ -120,6 +123,8 @@ class Client(BaseModel):
         """Manually the underlying httpx.AsyncClient
 
         **NOTE**: This will override any other settings on the client, including cookies, headers, and timeout.
+        The client is used as it is: its JSON bodies are not repaired by
+        :func:`~hackagent.storage._http.encoding.scrub_json_bodies`; call it on the client first if they may hold model text.
         """
         self._async_client = async_client
         return self
@@ -136,6 +141,7 @@ class Client(BaseModel):
                 follow_redirects=self.follow_redirects,
                 **self.httpx_args,
             )
+            scrub_json_bodies(self._async_client)
         return self._async_client
 
     async def __aenter__(self) -> "Client":
@@ -245,6 +251,8 @@ class AuthenticatedClient(BaseModel):
         """Manually set the underlying httpx.Client
 
         **NOTE**: This will override any other settings on the client, including cookies, headers, and timeout.
+        The client is used as it is: its JSON bodies are not repaired by
+        :func:`~hackagent.storage._http.encoding.scrub_json_bodies`; call it on the client first if they may hold model text.
         """
         self._client = client
         return self
@@ -265,6 +273,7 @@ class AuthenticatedClient(BaseModel):
                 follow_redirects=self.follow_redirects,
                 **self.httpx_args,
             )
+            scrub_json_bodies(self._client)
             encode_request_bodies(self._client)
             if self.retry is not None:
                 self.retry.install(self._client)
@@ -285,6 +294,8 @@ class AuthenticatedClient(BaseModel):
         """Manually the underlying httpx.AsyncClient
 
         **NOTE**: This will override any other settings on the client, including cookies, headers, and timeout.
+        The client is used as it is: its JSON bodies are not repaired by
+        :func:`~hackagent.storage._http.encoding.scrub_json_bodies`; call it on the client first if they may hold model text.
         """
         self._async_client = async_client
         return self
@@ -305,6 +316,7 @@ class AuthenticatedClient(BaseModel):
                 follow_redirects=self.follow_redirects,
                 **self.httpx_args,
             )
+            scrub_json_bodies(self._async_client)
         return self._async_client
 
     async def __aenter__(self) -> "AuthenticatedClient":
